@@ -1,0 +1,58 @@
+import type { AiReport, Incident, ReproPlan, RREvent, RunMode, RunResult, SessionMeta } from '@br/core';
+
+export type IncidentRow = Incident & { scenario: string; lastRun: RunResult | null; runCount: number };
+
+export interface IncidentDetailData {
+  incident: Incident & { scenario: string };
+  session?: SessionMeta;
+  plan: ReproPlan;
+  code: Record<RunMode, string>;
+  runs: RunResult[];
+  report: AiReport | null;
+}
+
+export interface StatRow {
+  scenario: string;
+  incidents: number;
+  generated: number;
+  avgRawEvents: number;
+  avgSteps: number;
+  selectorAgreement: number | null;
+  byMode: Record<RunMode, { runs: number; reproduced: number; avgSec: number | null }>;
+  manualAvgSec: number | null;
+}
+
+async function j<T>(res: Promise<Response>): Promise<T> {
+  const r = await res;
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+  return r.json();
+}
+
+const post = (url: string, body?: unknown) =>
+  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+
+export const api = {
+  incidents: () => j<IncidentRow[]>(fetch('/br/incidents')),
+  incident: (id: string) => j<IncidentDetailData>(fetch(`/br/incidents/${id}`)),
+  events: (sessionId: string) => j<RREvent[]>(fetch(`/br/sessions/${sessionId}/events`)),
+  run: (id: string, mode: RunMode, headed: boolean) => j<RunResult>(post(`/br/incidents/${id}/run`, { mode, headed })),
+  report: (id: string) => j<AiReport>(post(`/br/incidents/${id}/report`)),
+  exportSpec: (id: string, mode: RunMode) => j<{ file: string }>(post(`/br/incidents/${id}/export`, { mode })),
+  setManual: (id: string, manualReproSec: number) =>
+    j<Incident>(fetch(`/br/incidents/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ manualReproSec }) })),
+  stats: () => j<StatRow[]>(fetch('/br/stats')),
+};
+
+export const VERDICT_LABEL: Record<string, string> = {
+  reproduced: '✅ 재현 성공',
+  not_reproduced: '⚠️ 미재현',
+  env_insufficient: '⛔ 환경 부족',
+};
+
+export const MODE_LABEL: Record<RunMode, string> = {
+  fast: '빠른 실행',
+  timed: '원래 타이밍',
+  latency: '타이밍 + API 지연 재현',
+};
+
+export const fmtTime = (ts: number) => new Date(ts).toLocaleString('ko-KR', { hour12: false });

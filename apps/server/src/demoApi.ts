@@ -1,0 +1,75 @@
+/**
+ * 데모 쇼핑몰 API — 일부러 버그를 심어 둔 실험 대상 서버.
+ *
+ *  [버그 1] 로그인: 이메일에 '+'가 들어가면 500 (서버 측 이메일 정규화 오류)
+ *  [버그 3] 상품 상세: 응답이 300~1500ms 랜덤 지연 → 프론트의 race condition 유발
+ *  [버그 4] 쿠폰: 할인율을 0.1이 아닌 10(퍼센트)으로 내려줌 → 프론트에서 가격 0원 (오류 없는 UI 버그)
+ *  (버그 2: 검색 특수문자 예외는 프론트엔드에 있음)
+ */
+import { Router } from 'express';
+
+export const products = [
+  { id: 1, name: '베이직 셔츠', price: 29000, description: '매일 입기 좋은 면 셔츠' },
+  { id: 2, name: '와이드 데님 팬츠', price: 49000, description: '편안한 핏의 데님' },
+  { id: 3, name: '울 니트 스웨터', price: 59000, description: '따뜻한 울 혼방 니트' },
+  { id: 4, name: '체크 셔츠 (오버핏)', price: 35000, description: '오버핏 체크 패턴 셔츠' },
+  { id: 5, name: '캔버스 스니커즈', price: 45000, description: '가벼운 캔버스화' },
+];
+
+let cart: { productId: number; qty: number }[] = [];
+
+export const demoApi = Router();
+
+demoApi.post('/__reset', (_req, res) => {
+  cart = [];
+  res.json({ ok: true });
+});
+
+demoApi.post('/login', (req, res) => {
+  const { email = '', password = '' } = req.body ?? {};
+  if (String(email).includes('+')) {
+    // BUG: plus-addressing 이메일을 정규화하다 예외 발생
+    res.status(500).json({ error: 'Internal Server Error' });
+    return;
+  }
+  if (password !== 'test1234') {
+    res.status(401).json({ error: '이메일 또는 비밀번호가 올바르지 않습니다.' });
+    return;
+  }
+  res.json({ token: 'demo-token', name: String(email).split('@')[0] });
+});
+
+demoApi.get('/products', (_req, res) => {
+  res.json(products.map(({ id, name, price }) => ({ id, name, price })));
+});
+
+demoApi.get('/products/:id', (req, res) => {
+  const p = products.find((x) => x.id === Number(req.params.id));
+  const delay = 300 + Math.random() * 1200; // BUG 유발 요인: 느리고 들쭉날쭉한 응답
+  setTimeout(() => (p ? res.json(p) : res.status(404).json({ error: 'not found' })), delay);
+});
+
+demoApi.get('/search', (req, res) => {
+  const q = String(req.query.q ?? '').toLowerCase();
+  res.json(products.filter((p) => p.name.toLowerCase().includes(q)));
+});
+
+demoApi.get('/cart', (_req, res) => res.json(cart));
+
+demoApi.post('/cart', (req, res) => {
+  const productId = Number(req.body?.productId);
+  const item = cart.find((c) => c.productId === productId);
+  if (item) item.qty++;
+  else cart.push({ productId, qty: 1 });
+  res.json(cart);
+});
+
+demoApi.post('/coupon', (req, res) => {
+  const code = String(req.body?.code ?? '').trim().toUpperCase();
+  if (code === 'WELCOME10') {
+    // BUG: 다른 API는 비율(0.1)을 쓰는데 이 API만 퍼센트(10)를 반환
+    res.json({ code, discount: 10 });
+    return;
+  }
+  res.status(400).json({ error: '유효하지 않은 쿠폰입니다.' });
+});

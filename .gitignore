@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+test-results/
+playwright-report/
+.env
+.omc/
+
+# 팀 내부 문서 (개인정보 포함)
+*.docx
