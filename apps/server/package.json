@@ -13,6 +13,7 @@
     "@supabase/supabase-js": "^2.119.2",
     "cors": "^2.8.5",
     "express": "^4.21.0",
+    "source-map-js": "^1.2.4",
     "zod": "^3.24.0"
   },
   "devDependencies": {

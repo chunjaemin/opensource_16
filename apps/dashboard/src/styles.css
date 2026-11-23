@@ -69,3 +69,14 @@ ol.candidates { padding-left: 18px; }
 ol.candidates li { padding: 8px 10px; border: 1px solid #e3e5ea; border-radius: 8px; margin-bottom: 8px; }
 ol.candidates li.active { border-color: #3e63dd; background: #f4f6ff; }
 button.small { padding: 3px 8px; font-size: 12px; }
+.panel.locate { border-color: #c9d4ff; }
+.panel.code-analysis { border-color: #d6c9f5; }
+pre.codeblock { padding: 8px 0; overflow-x: auto; max-height: 420px; }
+pre.codeblock > div { padding: 0 10px; white-space: pre; }
+pre.codeblock > div.hl { background: rgba(255, 196, 0, .28); }
+pre.codeblock > div.add { background: rgba(48, 164, 108, .25); }
+pre.codeblock > div.del { background: rgba(229, 72, 77, .25); }
+.root-cause { border: 1px solid #f0d9a8; background: #fffaf0; border-radius: 8px; padding: 10px 12px; }
+.fix { margin-bottom: 10px; }
+details.collected { margin-top: 10px; }
+details.collected .snippet { margin: 8px 0 14px; }

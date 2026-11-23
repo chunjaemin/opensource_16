@@ -9,7 +9,17 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import * as z from 'zod/v4';
-import { ruleCandidates, signalLabel, type AiReport, type Incident, type ReproPlan, type RunResult, type TimelineEntry } from '@br/core';
+import {
+  ruleCandidates,
+  signalLabel,
+  type AiReport,
+  type CodeAnalysis,
+  type CodeSnippet,
+  type Incident,
+  type ReproPlan,
+  type RunResult,
+  type TimelineEntry,
+} from '@br/core';
 
 // 기본 모델: Claude Sonnet 5.5 (BR_AI_MODEL 환경 변수로 바꿀 수 있음)
 const MODEL = process.env.BR_AI_MODEL || 'claude-sonnet-5-5';
@@ -114,12 +124,14 @@ const InquirySchema = z.object({
     .describe('문의 내용이 실제로 일어난 순간 후보. 가능성 높은 순서로 최대 3개. 맞는 것이 없으면 빈 배열'),
 });
 
-const INQUIRY_SYSTEM = `당신은 웹 서비스 고객 문의를 분석하는 시니어 QA 엔지니어입니다.
-고객 문의 문장과, 그 고객의 세션 기록을 요약한 타임라인이 주어집니다.
-할 일: 문의에서 말하는 문제가 타임라인의 어느 항목에서 일어났는지 찾습니다.
+const INQUIRY_SYSTEM = `당신은 웹 서비스 버그 신고를 분석하는 시니어 QA 엔지니어입니다.
+사용자가 남긴 신고(앱 안의 신고 버튼 또는 고객 문의) 문장과, 그 사용자의 세션 기록을 요약한 타임라인이 주어집니다.
+타임라인은 신고 직전까지입니다. 사용자는 문제를 본 뒤 한참 지나서, 다른 화면에서 신고했을 수도 있습니다.
+할 일: 신고에서 말하는 문제가 타임라인의 어느 항목에서 일어났는지 찾습니다.
 규칙:
 - 한국어로 작성합니다.
 - 후보의 entryId는 반드시 주어진 타임라인 항목 번호 중에서 고릅니다. 지어내지 않습니다.
+- reason과 summary에는 항목 번호(E1, E16 등)를 쓰지 말고 내용으로 설명합니다. 읽는 사람은 번호를 볼 수 없습니다.
 - 문제가 "드러난" 항목을 고릅니다. 예: 버튼 클릭보다 그 결과로 잘못된 값이 표시된 '화면 값' 항목.
 - ⚠ 표시는 규칙이 찾은 의심 지점일 뿐입니다. 문의와 맞지 않으면 무시합니다.
 - 사용자가 필요한 행동을 하지 않아서 생긴 일로 보이면 classification을 usage로 둡니다.
@@ -208,6 +220,111 @@ function ruleBasedLocate(sessions: InquirySessionInput[], reason: string): Inqui
     fallback: true,
     fallbackReason: reason,
   };
+}
+
+// =====================================================================
+// 코드 원인 분석: 관련 코드를 읽고 원인 위치·수정 제안
+// =====================================================================
+
+const Conf = z.enum(['low', 'medium', 'high']);
+const CodeSchema = z.object({
+  rootCause: z
+    .object({
+      file: z.string().describe('주어진 코드 조각의 파일 경로 그대로'),
+      line: z.number().int().describe('주어진 코드 조각 안의 줄 번호'),
+      side: z.enum(['frontend', 'backend', 'both', 'unknown']).describe('원인이 화면 코드인지 서버 코드인지'),
+      confidence: Conf,
+      title: z.string().describe('원인 한 줄 요약'),
+      explanation: z.string().describe('관찰된 현상이 이 코드에서 어떻게 생기는지 단계별 설명 (2~5문장)'),
+    })
+    .nullable()
+    .describe('주어진 코드로 원인을 특정할 수 없으면 null'),
+  otherSuspects: z.array(z.object({ file: z.string(), line: z.number().int(), reason: z.string(), confidence: Conf })).describe('함께 봐야 할 다른 위치 (최대 3개)'),
+  evidence: z
+    .array(z.object({ observation: z.string().describe('기록에서 관찰된 현상'), code: z.string().describe('그 현상을 만드는 코드 위치와 내용 (예: App.tsx:216 finalPrice 계산식)') }))
+    .describe('관찰 ↔ 코드 연결 근거'),
+  fixes: z
+    .array(
+      z.object({
+        file: z.string(),
+        description: z.string().describe('무엇을 왜 바꾸는지'),
+        diff: z.string().describe('unified diff 형식 (---/+++ 헤더, @@ 줄, -/+ 줄). 줄 번호 접두사("123| ")는 넣지 않는다'),
+      }),
+    )
+    .describe('최소 수정 제안. 원인이 여러 곳에서 고쳐질 수 있으면 각각'),
+  caveats: z.string().describe('확실하지 않은 점, 주어진 코드만으로 판단하기 어려운 점 (없으면 빈 문자열)'),
+});
+
+const CODE_SYSTEM = `당신은 웹 서비스 버그의 원인 코드를 찾는 시니어 소프트웨어 엔지니어입니다.
+사용자 세션 기록에서 확인된 버그 증거(오류, 문제 시점 화면 값, 직전 행동과 API 호출, 자동 재현 결과)와,
+그 증거에서 출발해 규칙으로 모은 관련 코드 조각(줄 번호 포함)이 주어집니다.
+규칙:
+- 한국어로 작성합니다.
+- rootCause와 otherSuspects의 file/line은 반드시 주어진 코드 조각에 실제로 있는 파일과 줄 번호입니다. 지어내지 않습니다.
+- 관찰된 현상(예: 화면에 0원 표시, SyntaxError 메시지)이 코드의 어느 줄에서 어떻게 생기는지 구체적으로 연결합니다. 실제 값으로 계산 과정을 보여 주면 좋습니다.
+- 화면과 서버가 서로 다른 형식을 가정해서 생긴 버그처럼 여러 곳에서 고칠 수 있으면 side를 both로 두고, 각 수정안의 장단점을 description에 적습니다.
+- 수정 제안은 최소한으로, 실제 코드에 그대로 적용할 수 있는 unified diff로 씁니다.
+- 주어진 코드만으로 확신할 수 없으면 confidence를 낮추고 caveats에 무엇을 더 봐야 하는지 적습니다.
+- 마스킹된 입력값(xxxx, ****)은 추측하지 않습니다. 단, 남아 있는 형태(예: '+' 문자)는 근거로 쓸 수 있습니다.`;
+
+export async function analyzeCode(
+  incident: Incident,
+  plan: ReproPlan,
+  runs: RunResult[],
+  snippets: CodeSnippet[],
+): Promise<Omit<CodeAnalysis, 'snippets' | 'at'>> {
+  if (!snippets.length) {
+    return { status: 'failed', error: '증거에서 연결되는 코드를 찾지 못했습니다.' };
+  }
+  const input = {
+    ...buildInput(incident, plan, runs),
+    problemScreenValues: plan.expectedState,
+  };
+  const code = snippets
+    .map(
+      (s, i) =>
+        `<code_snippet no="${i + 1}" file="${s.file}" lines="${s.startLine}-${s.endLine}">\n수집 이유:\n${s.reasons.map((r) => `- ${r}`).join('\n')}\n\n${s.code}\n</code_snippet>`,
+    )
+    .join('\n\n');
+  try {
+    const client = new Anthropic();
+    const res = await client.beta.messages.parse({
+      model: MODEL,
+      max_tokens: 16000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort: 'medium', format: betaZodOutputFormat(CodeSchema) },
+      system: CODE_SYSTEM,
+      messages: [{ role: 'user', content: `버그 증거:\n${JSON.stringify(input, null, 2)}\n\n관련 코드:\n\n${code}` }],
+    });
+    if (res.stop_reason === 'refusal') throw new Error('모델이 요청을 거절했습니다.');
+    const out = res.parsed_output;
+    if (!out) throw new Error('응답을 스키마로 해석하지 못했습니다.');
+
+    // 주어진 코드 범위 밖을 가리키면 버린다 (지어낸 위치 방지)
+    const inRange = (file: string, line: number) => snippets.some((s) => s.file === file && line >= s.startLine && line <= s.endLine);
+    let caveats = out.caveats;
+    let rootCause = out.rootCause;
+    if (rootCause && !inRange(rootCause.file, rootCause.line)) {
+      caveats = `${caveats ? `${caveats} ` : ''}(AI가 제시한 원인 위치 ${rootCause.file}:${rootCause.line}이 수집된 코드 밖이라 제외했습니다.)`;
+      rootCause = null;
+    }
+    return {
+      status: 'done',
+      rootCause,
+      otherSuspects: out.otherSuspects.filter((s) => inRange(s.file, s.line)).slice(0, 3),
+      evidence: out.evidence,
+      fixes: out.fixes,
+      caveats,
+      model: res.model,
+    };
+  } catch (e) {
+    let reason = (e as Error).message;
+    if (e instanceof Anthropic.AuthenticationError) reason = 'API 인증 실패 (ANTHROPIC_API_KEY 확인)';
+    else if (e instanceof Anthropic.RateLimitError) reason = '요청 한도 초과';
+    else if (e instanceof Anthropic.APIConnectionError) reason = 'API 연결 실패';
+    return { status: 'failed', error: `AI를 사용하지 못했습니다: ${reason}. 수집된 코드만 표시합니다.` };
+  }
 }
 
 /** AI를 쓸 수 없을 때의 규칙 기반 요약 */

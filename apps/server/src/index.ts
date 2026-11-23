@@ -23,7 +23,8 @@ import {
   type SessionSource,
 } from '@br/core';
 import { runPlan } from '@br/core/runner';
-import { generateReport, locateInquiry, maskInquiryText } from './ai.ts';
+import { analyzeCode, generateReport, locateInquiry, maskInquiryText } from './ai.ts';
+import { collectCode } from './code/collect.ts';
 import { demoApi } from './demoApi.ts';
 import { store } from './store/index.ts';
 
@@ -111,11 +112,80 @@ async function collect(
         createdAt: Date.now(),
         source,
         ...(userId ? { userId } : {}),
+        ...(a.kind === 'report' ? { reportedAt: a.ts, locate: { status: 'pending' as const, at: Date.now() } } : {}),
       };
       await store.addIncident(inc);
       all.push(inc);
       console.log(`[collect] 새 사건 ${inc.id}: ${inc.title}`);
+      // 신고는 응답을 기다리게 하지 않고 뒤에서 AI 분석을 시작한다
+      if (inc.kind === 'report') void analyzeReport(inc.id);
     }
+  }
+}
+
+// ---------------- 신고 → AI가 문제 시점 찾기 ----------------
+/**
+ * 신고형 사건: 신고 버튼을 누른 순간이 아니라 "문제가 화면에 드러난 순간"을 기준점으로 삼는다.
+ *  1) 신고 직전까지의 기록을 요약 타임라인으로 만들고 (규칙이 의심 지점 표시)
+ *  2) AI가 신고 문장과 맞는 순간(후보)을 고른다 — AI를 못 쓰면 규칙 기반
+ *  3) 1순위 후보로 기준점을 옮긴다. 후보가 없으면 신고 시각을 그대로 쓴다.
+ * 사람은 사건 화면에서 다른 후보로 바꾸거나 신고 시각으로 되돌릴 수 있다.
+ */
+const analyzing = new Set<string>();
+
+async function analyzeReport(id: string) {
+  if (analyzing.has(id)) return;
+  analyzing.add(id);
+  try {
+    const inc = await store.incident(id);
+    if (!inc || inc.kind !== 'report') return;
+    const reportTs = inc.reportedAt ?? inc.anchorTs;
+    const events = (await store.events(inc.sessionId)).filter((e) => e.timestamp <= reportTs);
+    // 신고 자체는 후보에서 뺀다 (문제가 일어난 순간을 찾는 것이 목적)
+    const entries = buildTimeline(events).filter((e) => e.kind !== 'report');
+    const session = await store.session(inc.sessionId);
+
+    let locate: NonNullable<Incident['locate']>;
+    let anchorTs = reportTs;
+    try {
+      const r = await locateInquiry(inc.reportText || inc.title, [
+        { sessionId: inc.sessionId, startedAt: session?.startedAt ?? events[0]?.timestamp ?? reportTs, entries },
+      ]);
+      const candidates = r.candidates.map((c) => {
+        const e = entries.find((x) => x.id === c.entryId)!;
+        return { ts: e.ts, entryText: e.text, reason: c.reason, confidence: c.confidence };
+      });
+      if (candidates[0]) anchorTs = Math.min(settleAnchor(events, candidates[0].ts), reportTs);
+      locate = {
+        status: 'done',
+        classification: r.classification,
+        summary: r.summary,
+        candidates,
+        ...(candidates[0] ? { chosenTs: candidates[0].ts } : {}),
+        model: r.model,
+        fallback: r.fallback,
+        ...(r.fallbackReason ? { fallbackReason: r.fallbackReason } : {}),
+        at: Date.now(),
+      };
+    } catch (e) {
+      locate = { status: 'failed', error: (e as Error).message, at: Date.now() };
+    }
+
+    // 분석하는 동안 바뀌었을 수 있으니 최신 사건에 반영한다
+    const fresh = await store.incident(id);
+    if (!fresh) return;
+    fresh.reportedAt = reportTs;
+    fresh.anchorTs = anchorTs;
+    fresh.url = urlAt(events, anchorTs) || fresh.url;
+    fresh.locate = locate;
+    await store.updateIncident(fresh);
+    console.log(
+      `[locate] ${id}: ${locate.status}${locate.chosenTs ? ` → 신고 ${Math.round((reportTs - anchorTs) / 1000)}초 전 "${locate.candidates?.[0]?.entryText}"` : ' (신고 시각 유지)'}`,
+    );
+  } catch (e) {
+    console.error(`[locate] ${id} 실패:`, (e as Error).message);
+  } finally {
+    analyzing.delete(id);
   }
 }
 
@@ -176,6 +246,110 @@ app.get('/br/incidents/:id', ah(async (req, res) => {
     runs,
     report: report ?? null,
   });
+}));
+
+/** POST /br/incidents/:id/locate → 신고 AI 분석 (다시) 실행. 결과는 사건의 locate에 저장된다 */
+app.post('/br/incidents/:id/locate', ah(async (req, res) => {
+  const inc = await store.incident(req.params.id);
+  if (!inc) {
+    res.status(404).json({ error: 'not found' });
+    return;
+  }
+  if (inc.kind !== 'report') {
+    res.status(400).json({ error: '신고형 사건만 분석할 수 있습니다.' });
+    return;
+  }
+  inc.reportedAt ??= inc.anchorTs;
+  inc.locate = { ...(inc.locate ?? {}), status: 'pending', at: Date.now() };
+  await store.updateIncident(inc);
+  void analyzeReport(inc.id);
+  res.json(inc);
+}));
+
+// ---------------- 코드 원인 분석 ----------------
+const codeAnalyzing = new Set<string>();
+
+/** 증거 → 관련 코드 수집(규칙) → AI가 원인 위치·수정 제안. 결과는 사건의 codeAnalysis에 저장 */
+async function runCodeAnalysis(id: string) {
+  if (codeAnalyzing.has(id)) return;
+  codeAnalyzing.add(id);
+  try {
+    const inc = await store.incident(id);
+    if (!inc) return;
+    const events = await store.events(inc.sessionId);
+    const plan = buildPlan(events, inc);
+    let result: NonNullable<Incident['codeAnalysis']>;
+    try {
+      const snippets = await collectCode(inc, plan, events);
+      const ai = await analyzeCode(inc, plan, await store.runs(id), snippets);
+      result = { ...ai, snippets, at: Date.now() };
+    } catch (e) {
+      result = { status: 'failed', error: (e as Error).message, at: Date.now() };
+    }
+    const fresh = await store.incident(id);
+    if (!fresh) return;
+    fresh.codeAnalysis = result;
+    await store.updateIncident(fresh);
+    console.log(
+      `[code] ${id}: ${result.status}${result.rootCause ? ` → ${result.rootCause.file}:${result.rootCause.line} (${result.rootCause.confidence})` : ''}`,
+    );
+  } finally {
+    codeAnalyzing.delete(id);
+  }
+}
+
+/** POST /br/incidents/:id/code-analysis → 코드 원인 분석 (다시) 실행 */
+app.post('/br/incidents/:id/code-analysis', ah(async (req, res) => {
+  const inc = await store.incident(req.params.id);
+  if (!inc) {
+    res.status(404).json({ error: 'not found' });
+    return;
+  }
+  if (codeAnalyzing.has(inc.id)) {
+    res.json(inc);
+    return;
+  }
+  inc.codeAnalysis = { status: 'pending', at: Date.now() };
+  await store.updateIncident(inc);
+  void runCodeAnalysis(inc.id);
+  res.json(inc);
+}));
+
+/**
+ * POST /br/incidents/:id/anchor { ts } 또는 { use: 'report' }
+ * 사람이 기준점을 다른 후보로 바꾸거나 신고 시각으로 되돌린다.
+ */
+app.post('/br/incidents/:id/anchor', ah(async (req, res) => {
+  const inc = await store.incident(req.params.id);
+  if (!inc) {
+    res.status(404).json({ error: 'not found' });
+    return;
+  }
+  if (inc.kind !== 'report') {
+    res.status(400).json({ error: '신고형 사건만 기준점을 바꿀 수 있습니다.' });
+    return;
+  }
+  const reportTs = inc.reportedAt ?? inc.anchorTs;
+  const events = (await store.events(inc.sessionId)).filter((e) => e.timestamp <= reportTs);
+  if (req.body?.use === 'report') {
+    inc.anchorTs = reportTs;
+    if (inc.locate) {
+      delete inc.locate.chosenTs;
+      inc.locate.manual = true;
+    }
+  } else {
+    const ts = Number(req.body?.ts);
+    if (!Number.isFinite(ts) || ts > reportTs || !inc.locate?.candidates?.some((c) => c.ts === ts)) {
+      res.status(400).json({ error: 'ts는 AI 후보 중 하나여야 합니다.' });
+      return;
+    }
+    inc.anchorTs = Math.min(settleAnchor(events, ts), reportTs);
+    inc.locate = { ...inc.locate, chosenTs: ts, manual: true };
+  }
+  inc.reportedAt = reportTs;
+  inc.url = urlAt(events, inc.anchorTs) || inc.url;
+  await store.updateIncident(inc);
+  res.json(inc);
 }));
 
 app.patch('/br/incidents/:id', ah(async (req, res) => {

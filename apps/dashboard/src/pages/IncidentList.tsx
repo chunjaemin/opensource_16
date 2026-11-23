@@ -54,7 +54,11 @@ export default function IncidentList() {
                   <span className={`badge ${r.kind}`}>{KIND_LABEL[r.kind]}</span>
                   {r.source === 'simulated' && <span className="badge sim">시뮬레이션</span>}
                 </td>
-                <td><Link to={`/incidents/${r.id}`}>{r.title}</Link></td>
+                <td>
+                  <Link to={`/incidents/${r.id}`}>{r.title}</Link>
+                  {r.locate?.status === 'pending' && <span className="muted small"> · 🎯 AI가 문제 시점 분석 중…</span>}
+                  {r.locate?.status === 'done' && r.locate.chosenTs && <span className="muted small"> · 🎯 문제 시점 찾음</span>}
+                </td>
                 <td className="nowrap small">{r.userId ? <Link to={`/users?q=${encodeURIComponent(r.userId)}`}>{r.userId}</Link> : <span className="muted">-</span>}</td>
                 <td className="nowrap">{r.scenario}</td>
                 <td className="nowrap">{r.lastRun ? `${VERDICT_LABEL[r.lastRun.verdict]} (${r.runCount}회)` : <span className="muted">미실행</span>}</td>

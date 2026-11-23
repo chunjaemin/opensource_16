@@ -130,11 +130,76 @@ export interface Incident {
   source: SessionSource;
   /** 사건이 생길 때 로그인되어 있던 사용자 (없으면 비로그인) */
   userId?: string;
+  /** 신고형: 사용자가 신고 버튼을 누른 시각 (anchorTs는 AI가 찾은 문제 시점으로 옮겨질 수 있다) */
+  reportedAt?: number;
+  /** 신고형: AI가 신고 문장으로 문제 시점을 찾은 결과 */
+  locate?: IncidentLocate;
+  /** AI가 관련 코드를 읽고 찾은 원인 위치·수정 제안 */
+  codeAnalysis?: CodeAnalysis;
   /** 평가용: 사람이 직접 재현하는 데 걸린 시간(초) */
   manualReproSec?: number;
 }
 
 export type SessionSource = 'user' | 'simulated' | 'replay';
+
+export interface LocateCandidate {
+  /** 타임라인 항목 시각 (기준점은 이 순간의 결과가 화면에 나타난 뒤로 조금 밀린다) */
+  ts: number;
+  entryText: string;
+  reason: string;
+  confidence: 'low' | 'medium' | 'high';
+}
+
+/** 코드 원인 분석에 쓴 코드 조각 (줄 번호 포함) */
+export interface CodeSnippet {
+  file: string;
+  startLine: number;
+  endLine: number;
+  /** "123| 코드" 형식, 주석 제거 반영 */
+  code: string;
+  /** 이 코드를 수집한 이유 (어떤 증거에서 왔는지) */
+  reasons: string[];
+  /** 증거가 직접 가리킨 줄 */
+  focusLines: number[];
+}
+
+export interface CodeAnalysis {
+  status: 'pending' | 'done' | 'failed';
+  snippets?: CodeSnippet[];
+  rootCause?: {
+    file: string;
+    line: number;
+    side: 'frontend' | 'backend' | 'both' | 'unknown';
+    confidence: 'low' | 'medium' | 'high';
+    title: string;
+    explanation: string;
+  } | null;
+  otherSuspects?: { file: string; line: number; reason: string; confidence: 'low' | 'medium' | 'high' }[];
+  /** 관찰된 현상 ↔ 코드 연결 */
+  evidence?: { observation: string; code: string }[];
+  fixes?: { file: string; description: string; diff: string }[];
+  caveats?: string;
+  model?: string;
+  error?: string;
+  at: number;
+}
+
+export interface IncidentLocate {
+  status: 'pending' | 'done' | 'failed';
+  /** bug: 결함 / usage: 사용법 혼란 / no_record: 맞는 기록 없음 */
+  classification?: 'bug' | 'usage' | 'no_record';
+  summary?: string;
+  candidates?: LocateCandidate[];
+  /** 기준점으로 쓰고 있는 후보의 ts (없으면 신고 시각 사용 중) */
+  chosenTs?: number;
+  /** 사람이 바꾼 기준점인지 */
+  manual?: boolean;
+  model?: string;
+  fallback?: boolean;
+  fallbackReason?: string;
+  error?: string;
+  at: number;
+}
 
 export interface SessionMeta {
   id: string;

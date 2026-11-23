@@ -143,7 +143,8 @@ export function createSupabaseStore(url: string, serviceRoleKey: string): Store 
       );
     },
     async updateIncident(i) {
-      must(await sb.from('br_incidents').update({ data: i }).eq('id', i.id), '사건 수정');
+      // 기준 시각이 AI 분석으로 바뀔 수 있으므로 열 값도 함께 갱신
+      must(await sb.from('br_incidents').update({ data: i, anchor_ts: i.anchorTs }).eq('id', i.id), '사건 수정');
     },
 
     async runs(incidentId) {

@@ -86,6 +86,9 @@ export const api = {
   stats: () => j<StatRow[]>(fetch('/br/stats')),
   sessionsByUser: (userId: string) => j<UserSessionRow[]>(fetch(`/br/sessions?userId=${encodeURIComponent(userId)}`)),
   session: (id: string) => j<SessionDetailData>(fetch(`/br/sessions/${encodeURIComponent(id)}`)),
+  analyzeCode: (id: string) => j<Incident>(post(`/br/incidents/${id}/code-analysis`)),
+  relocate: (id: string) => j<Incident>(post(`/br/incidents/${id}/locate`)),
+  setAnchor: (id: string, body: { ts: number } | { use: 'report' }) => j<Incident>(post(`/br/incidents/${id}/anchor`, body)),
   locateInquiry: (body: { userId?: string; sessionId?: string; text: string; sinceHours: number }) =>
     j<InquiryLocateData>(post('/br/inquiries/locate', body)),
   confirmInquiry: (body: { sessionId: string; ts: number; text: string }) =>
