@@ -60,3 +60,12 @@ ol.steps li.anchor { color: #d93036; font-weight: 600; cursor: default; list-sty
 .modal { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; z-index: 50; }
 .modal-body { background: #fff; padding: 16px; border-radius: 12px; }
 @media (max-width: 1100px) { .cols { grid-template-columns: 1fr; } }
+input.search { flex: 1; min-width: 260px; padding: 7px 10px; border: 1px solid #d0d3da; border-radius: 8px; font-size: 14px; }
+.badge.inquiry { background: #e9e3fb; color: #5b3cc4; }
+textarea.inquiry-text { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d0d3da; border-radius: 8px; font: inherit; font-size: 14px; margin: 4px 0 8px; resize: vertical; }
+select { padding: 6px 8px; border: 1px solid #d0d3da; border-radius: 8px; font-size: 13px; background: #fff; }
+.cls.bug { color: #c62a2f; } .cls.usage { color: #a35200; } .cls.no_record { color: #666; }
+ol.candidates { padding-left: 18px; }
+ol.candidates li { padding: 8px 10px; border: 1px solid #e3e5ea; border-radius: 8px; margin-bottom: 8px; }
+ol.candidates li.active { border-color: #3e63dd; background: #f4f6ff; }
+button.small { padding: 3px 8px; font-size: 12px; }

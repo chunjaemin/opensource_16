@@ -1,7 +1,7 @@
 /**
  * 재현 판정: 재실행 중 관찰된 결과가 원래 기준점과 같은가?
  *  - 오류형: 오류 서명(JS: 타입+메시지 / HTTP: 메서드+경로+상태코드)이 일치하면 재현
- *  - 신고형: 신고 시점의 화면 상태(data-testid 텍스트)에 다시 도달하면 재현
+ *  - 신고형·문의형: 문제 시점(신고 또는 확인된 문의 시점)의 화면 상태(data-testid 텍스트)에 다시 도달하면 재현
  *  - 단계 실행 자체가 실패하면 "환경 부족" (인증·데이터·선택자 문제 등)
  */
 import { signalLabel } from './preprocess.ts';
@@ -40,11 +40,11 @@ export function judge(
 
   if (failed) return { verdict: 'env_insufficient', reason: `단계 ${failed.index + 1} 실행 실패: ${failed.error}` };
   if (!stateDiff || stateDiff.length === 0) {
-    return { verdict: 'env_insufficient', reason: '비교할 신고 시점 화면 상태가 없음' };
+    return { verdict: 'env_insufficient', reason: '비교할 문제 시점 화면 상태가 없음' };
   }
   const mismatched = stateDiff.filter((d) => !d.match);
   if (mismatched.length === 0) {
-    return { verdict: 'reproduced', reason: `신고 시점과 같은 화면 상태에 도달 (${stateDiff.map((d) => `${d.key}="${d.expected}"`).join(', ')})` };
+    return { verdict: 'reproduced', reason: `문제 시점과 같은 화면 상태에 도달 (${stateDiff.map((d) => `${d.key}="${d.expected}"`).join(', ')})` };
   }
   return {
     verdict: 'not_reproduced',

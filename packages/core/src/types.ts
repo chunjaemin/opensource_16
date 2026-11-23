@@ -47,6 +47,7 @@ export const Tags = {
   error: 'br:error',
   net: 'br:net',
   report: 'br:report',
+  identify: 'br:identify',
 } as const;
 
 /** 기록 시점에 Recorder가 계산한 요소 단서 (선택자 생성용) */
@@ -112,7 +113,8 @@ export type Signal =
   | { kind: 'js'; name: string; message: string; stack?: string; ts: number }
   | { kind: 'http'; method: string; path: string; status: number; ts: number };
 
-export type AnchorKind = 'error' | 'report';
+/** error: 자동 감지 오류 / report: 🐞 신고 버튼 / inquiry: 고객 문의(사람이 시점을 확인해 만든 사건) */
+export type AnchorKind = 'error' | 'report' | 'inquiry';
 
 export interface Incident {
   id: string;
@@ -126,6 +128,8 @@ export interface Incident {
   reportText?: string;
   createdAt: number;
   source: SessionSource;
+  /** 사건이 생길 때 로그인되어 있던 사용자 (없으면 비로그인) */
+  userId?: string;
   /** 평가용: 사람이 직접 재현하는 데 걸린 시간(초) */
   manualReproSec?: number;
 }
@@ -141,6 +145,8 @@ export interface SessionMeta {
   eventCount: number;
   userAgent?: string;
   firstUrl?: string;
+  /** 세션 중 로그인한 사용자 ID (문의가 들어왔을 때 이 값으로 세션을 찾는다) */
+  userId?: string;
 }
 
 /** Playwright locator 명세 */

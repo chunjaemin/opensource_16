@@ -10,9 +10,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   buildPlan,
+  buildTimeline,
   extractAnchors,
   generateSpec,
+  settleAnchor,
   signalLabel,
+  urlAt,
   type Incident,
   type RREvent,
   type RunMode,
@@ -20,9 +23,9 @@ import {
   type SessionSource,
 } from '@br/core';
 import { runPlan } from '@br/core/runner';
-import { generateReport } from './ai.ts';
+import { generateReport, locateInquiry, maskInquiryText } from './ai.ts';
 import { demoApi } from './demoApi.ts';
-import { store } from './store.ts';
+import { store } from './store/index.ts';
 
 const PORT = Number(process.env.PORT || 4000);
 const DEMO_URL = process.env.BR_DEMO_URL || 'http://localhost:5180';
@@ -35,34 +38,69 @@ app.use(express.json({ limit: '50mb' }));
 
 app.use('/api', demoApi);
 
+/** async 핸들러의 예외를 500 응답으로 바꾼다 (Express 4는 Promise 거부를 잡지 않아 요청이 멈춘다) */
+function ah(fn: (req: express.Request, res: express.Response) => Promise<void>): express.RequestHandler {
+  return (req, res) => {
+    fn(req, res).catch((e: Error) => {
+      console.error(`[error] ${req.method} ${req.path}:`, e.message);
+      if (!res.headersSent) res.status(e.message === 'not found' ? 404 : 500).json({ error: e.message });
+    });
+  };
+}
+
 // ---------------- 수집 ----------------
 const MERGE_WINDOW_MS = 2000;
 
-function nextIncidentId() {
-  const n = store.incidents().length + 1;
-  return `INC-${String(n).padStart(3, '0')}`;
+/** 지금까지의 가장 큰 번호 + 1 (사건을 지워도 번호가 겹치지 않게) */
+function nextIncidentId(all: Incident[]) {
+  const max = all.reduce((m, i) => Math.max(m, Number(i.id.replace(/^INC-/, '')) || 0), 0);
+  return `INC-${String(max + 1).padStart(3, '0')}`;
 }
 
-app.post('/br/collect', (req, res) => {
+/** 수집 요청은 한 번에 하나씩 처리한다 (동시 요청이 같은 사건 번호를 받거나 사건이 중복 생성되지 않게) */
+let collectQueue: Promise<unknown> = Promise.resolve();
+function serialCollect<T>(job: () => Promise<T>): Promise<T> {
+  const p = collectQueue.then(job, job);
+  collectQueue = p.catch(() => undefined);
+  return p;
+}
+
+app.post('/br/collect', ah(async (req, res) => {
   const { sessionId, source = 'user', runId, events = [], userAgent } = req.body ?? {};
+  const userId = typeof req.body?.userId === 'string' && req.body.userId.trim() ? req.body.userId.trim().slice(0, 200) : undefined;
   if (!sessionId || !Array.isArray(events) || !events.length) {
     res.status(400).json({ error: 'sessionId, events 필요' });
     return;
   }
-  store.appendEvents({ id: sessionId, source: source as SessionSource, runId, userAgent }, events as RREvent[]);
+  await serialCollect(() => collect(sessionId, source as SessionSource, runId, userAgent, userId, events as RREvent[]));
+  res.json({ ok: true });
+}));
+
+async function collect(
+  sessionId: string,
+  source: SessionSource,
+  runId: string | undefined,
+  userAgent: string | undefined,
+  userId: string | undefined,
+  events: RREvent[],
+) {
+  await store.appendEvents({ id: sessionId, source, runId, userAgent, userId }, events);
 
   if (source !== 'replay') {
-    for (const a of extractAnchors(events as RREvent[])) {
-      const existing = store
-        .incidents()
-        .find((i) => i.sessionId === sessionId && i.kind === a.kind && a.kind === 'error' && Math.abs(i.anchorTs - a.ts) <= MERGE_WINDOW_MS);
+    const anchors = extractAnchors(events);
+    if (!anchors.length) return;
+    const all = await store.incidents();
+    for (const a of anchors) {
+      const existing = all.find(
+        (i) => i.sessionId === sessionId && i.kind === a.kind && a.kind === 'error' && Math.abs(i.anchorTs - a.ts) <= MERGE_WINDOW_MS,
+      );
       if (existing && a.signal) {
         if (!existing.signals.some((s) => signalLabel(s) === signalLabel(a.signal!))) existing.signals.push(a.signal);
-        store.updateIncident(existing);
+        await store.updateIncident(existing);
         continue;
       }
       const inc: Incident = {
-        id: nextIncidentId(),
+        id: nextIncidentId(all),
         sessionId,
         kind: a.kind,
         title: a.kind === 'report' ? `사용자 신고: ${a.reportText}` : signalLabel(a.signal!),
@@ -71,18 +109,19 @@ app.post('/br/collect', (req, res) => {
         signals: a.signal ? [a.signal] : [],
         reportText: a.reportText,
         createdAt: Date.now(),
-        source: source as SessionSource,
+        source,
+        ...(userId ? { userId } : {}),
       };
-      store.addIncident(inc);
+      await store.addIncident(inc);
+      all.push(inc);
       console.log(`[collect] 새 사건 ${inc.id}: ${inc.title}`);
     }
   }
-  res.json({ ok: true });
-});
+}
 
 // ---------------- 조회 ----------------
-function planFor(inc: Incident) {
-  return buildPlan(store.events(inc.sessionId), inc);
+async function planFor(inc: Incident) {
+  return buildPlan(await store.events(inc.sessionId), inc);
 }
 
 /** 평가용 시나리오 분류 */
@@ -94,6 +133,7 @@ export function scenarioOf(inc: Incident): string {
       return inc.url;
     }
   })();
+  if (inc.kind === 'inquiry') return '고객 문의';
   if (inc.kind === 'report') return '쿠폰 가격 (UI·신고)';
   if (p.startsWith('/login') || inc.signals.some((s) => s.kind === 'http' && s.path.includes('login'))) return '로그인 (API 500)';
   if (p.startsWith('/search') || inc.signals.some((s) => s.kind === 'js' && /regular expression/i.test(s.message))) return '검색 (JS 예외)';
@@ -101,53 +141,187 @@ export function scenarioOf(inc: Incident): string {
   return '기타';
 }
 
-app.get('/br/incidents', (_req, res) => {
-  const list = store
-    .incidents()
-    .slice()
-    .sort((a, b) => b.anchorTs - a.anchorTs)
-    .map((i) => {
-      const runs = store.runs(i.id);
+app.get('/br/incidents', ah(async (_req, res) => {
+  const incidents = (await store.incidents()).slice().sort((a, b) => b.anchorTs - a.anchorTs);
+  const list = await Promise.all(
+    incidents.map(async (i) => {
+      const runs = await store.runs(i.id);
       return { ...i, scenario: scenarioOf(i), lastRun: runs[runs.length - 1] ?? null, runCount: runs.length };
-    });
+    }),
+  );
   res.json(list);
-});
+}));
 
-app.get('/br/incidents/:id', (req, res) => {
-  const inc = store.incident(req.params.id);
+app.get('/br/incidents/:id', ah(async (req, res) => {
+  const inc = await store.incident(req.params.id);
   if (!inc) {
     res.status(404).json({ error: 'not found' });
     return;
   }
-  const plan = planFor(inc);
+  const [plan, session, runs, report] = await Promise.all([
+    planFor(inc),
+    store.session(inc.sessionId),
+    store.runs(inc.id),
+    store.report(inc.id),
+  ]);
   res.json({
     incident: { ...inc, scenario: scenarioOf(inc) },
-    session: store.session(inc.sessionId),
+    session,
     plan,
     code: {
       fast: generateSpec(plan, inc, 'fast'),
       timed: generateSpec(plan, inc, 'timed'),
       latency: generateSpec(plan, inc, 'latency'),
     },
-    runs: store.runs(inc.id),
-    report: store.report(inc.id) ?? null,
+    runs,
+    report: report ?? null,
   });
-});
+}));
 
-app.patch('/br/incidents/:id', (req, res) => {
-  const inc = store.incident(req.params.id);
+app.patch('/br/incidents/:id', ah(async (req, res) => {
+  const inc = await store.incident(req.params.id);
   if (!inc) {
     res.status(404).end();
     return;
   }
   if (typeof req.body?.manualReproSec === 'number') inc.manualReproSec = req.body.manualReproSec;
-  store.updateIncident(inc);
+  await store.updateIncident(inc);
   res.json(inc);
-});
+}));
 
-app.get('/br/sessions/:id/events', (req, res) => {
-  res.json(store.events(req.params.id));
-});
+// ---------------- 사용자 검색 (고객 문의 대응) ----------------
+/** GET /br/sessions?userId=kim  → 그 사용자의 세션(최근 순)과 세션별 사건 */
+app.get('/br/sessions', ah(async (req, res) => {
+  const q = typeof req.query.userId === 'string' ? req.query.userId : '';
+  if (!q.trim()) {
+    res.status(400).json({ error: 'userId 필요' });
+    return;
+  }
+  const sessions = await store.sessionsByUser(q);
+  const incidents = await store.incidentsBySessions(sessions.map((s) => s.id));
+  res.json(
+    sessions.map((s) => ({
+      ...s,
+      incidents: incidents
+        .filter((i) => i.sessionId === s.id)
+        .map((i) => ({ id: i.id, kind: i.kind, title: i.title, anchorTs: i.anchorTs })),
+    })),
+  );
+}));
+
+/** GET /br/sessions/:id → 세션 정보 + 이 세션의 사건 (사건 없이 세션만 볼 때) */
+app.get('/br/sessions/:id', ah(async (req, res) => {
+  const session = await store.session(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: 'not found' });
+    return;
+  }
+  const incidents = await store.incidentsBySessions([session.id]);
+  res.json({ session, incidents });
+}));
+
+// ---------------- 고객 문의 추적 ----------------
+const INQUIRY_MAX_SESSIONS = 5;
+const LINK_WINDOW_MS = 5000;
+
+/**
+ * POST /br/inquiries/locate { userId | sessionId, text, sinceHours? }
+ *  1) 사용자 ID(또는 세션 ID)로 세션을 찾고 기간으로 좁힌다
+ *  2) 이미 자동 감지된 사건이 있으면 함께 돌려준다 (그 사건으로 바로 연결 가능)
+ *  3) 세션을 요약 타임라인으로 바꿔 AI가 문의와 맞는 순간(후보)을 고른다 — 실패하면 규칙 기반
+ * 사건은 만들지 않는다. 사람이 후보를 확인한 뒤 /confirm으로 만든다.
+ */
+app.post('/br/inquiries/locate', ah(async (req, res) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 2000) : '';
+  const userId = typeof req.body?.userId === 'string' ? req.body.userId.trim() : '';
+  const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+  const sinceHours = Number(req.body?.sinceHours) > 0 ? Number(req.body.sinceHours) : 24 * 7;
+  if (!text || (!userId && !sessionId)) {
+    res.status(400).json({ error: '문의 내용(text)과 사용자 ID(userId) 또는 세션 ID(sessionId)가 필요합니다.' });
+    return;
+  }
+
+  let sessions = sessionId
+    ? [await store.session(sessionId)].filter((s): s is NonNullable<typeof s> => !!s)
+    : await store.sessionsByUser(userId);
+  const since = Date.now() - sinceHours * 3600_000;
+  sessions = sessions.filter((s) => s.lastEventAt >= since).slice(0, INQUIRY_MAX_SESSIONS);
+
+  const existing = await store.incidentsBySessions(sessions.map((s) => s.id));
+  const loaded = await Promise.all(sessions.map(async (s) => ({ s, events: await store.events(s.id) })));
+  const inputs = loaded.map(({ s, events }) => ({ sessionId: s.id, startedAt: s.startedAt, entries: buildTimeline(events) }));
+
+  const result = inputs.length
+    ? await locateInquiry(text, inputs)
+    : { classification: 'no_record' as const, summary: '기간 안에 이 사용자의 세션이 없습니다.', candidates: [], model: '-', fallback: false };
+
+  const byKey = new Map(inputs.flatMap((i) => i.entries.map((e) => [`${i.sessionId}|${e.id}`, e] as const)));
+  const candidates = result.candidates.map((c) => {
+    const entry = byKey.get(`${c.sessionId}|${c.entryId}`)!;
+    const events = loaded.find((l) => l.s.id === c.sessionId)!.events;
+    // 이 순간 근처에 이미 자동 감지된 사건이 있으면 새로 만들 필요 없이 그 사건으로 연결
+    const linked = existing.find((i) => i.sessionId === c.sessionId && Math.abs(i.anchorTs - entry.ts) <= LINK_WINDOW_MS);
+    return { ...c, ts: entry.ts, entryText: entry.text, url: urlAt(events, entry.ts), linkedIncidentId: linked?.id ?? null };
+  });
+
+  res.json({
+    ...result,
+    candidates,
+    sessions: sessions.map((s) => ({ ...s, timelineLength: inputs.find((i) => i.sessionId === s.id)?.entries.length ?? 0 })),
+    existing: existing.map((i) => ({ id: i.id, kind: i.kind, title: i.title, anchorTs: i.anchorTs, sessionId: i.sessionId })),
+  });
+}));
+
+/**
+ * POST /br/inquiries/confirm { sessionId, ts, text }
+ * 사람이 확인한 순간으로 "문의형" 사건을 만든다. 이후는 기존 파이프라인(재현 절차·테스트·재현 실행·AI 리포트) 그대로.
+ */
+app.post('/br/inquiries/confirm', ah(async (req, res) => {
+  const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : '';
+  const ts = Number(req.body?.ts);
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 2000) : '';
+  if (!sessionId || !Number.isFinite(ts) || !text) {
+    res.status(400).json({ error: 'sessionId, ts, text가 필요합니다.' });
+    return;
+  }
+  const session = await store.session(sessionId);
+  if (!session) {
+    res.status(404).json({ error: '세션을 찾을 수 없습니다.' });
+    return;
+  }
+  const inc = await serialCollect(async () => {
+    const all = await store.incidents();
+    const near = all.find((i) => i.sessionId === sessionId && Math.abs(i.anchorTs - ts) <= LINK_WINDOW_MS);
+    if (near) return { incident: near, created: false };
+    const events = await store.events(sessionId);
+    const anchorTs = settleAnchor(events, ts);
+    const incident: Incident = {
+      id: nextIncidentId(all),
+      sessionId,
+      kind: 'inquiry',
+      // 목록에 보이는 제목은 연락처 등을 가린다 (원문은 reportText에만)
+      title: `고객 문의: ${(() => {
+        const t = maskInquiryText(text);
+        return t.length > 60 ? `${t.slice(0, 60)}…` : t;
+      })()}`,
+      anchorTs,
+      url: urlAt(events, anchorTs),
+      signals: [],
+      reportText: text,
+      createdAt: Date.now(),
+      source: session.source,
+      ...(session.userId ? { userId: session.userId } : {}),
+    };
+    await store.addIncident(incident);
+    console.log(`[inquiry] 새 사건 ${incident.id}: ${incident.title}`);
+    return { incident, created: true };
+  });
+  res.json(inc);
+}));
+
+app.get('/br/sessions/:id/events', ah(async (req, res) => {
+  res.json(await store.events(req.params.id));
+}));
 
 // ---------------- 재현 실행 ----------------
 let queue: Promise<unknown> = Promise.resolve();
@@ -158,40 +332,36 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
 }
 
 export async function runIncident(id: string, mode: RunMode, headed = false): Promise<RunResult> {
-  const inc = store.incident(id);
+  const inc = await store.incident(id);
   if (!inc) throw new Error('not found');
-  const plan = planFor(inc);
+  const plan = await planFor(inc);
   return enqueue(async () => {
     const runId = `RUN-${Date.now().toString(36)}`;
     const result = await runPlan(plan, { runId, baseUrl: DEMO_URL, apiBase: API_BASE, mode, headed });
-    store.addRun(result);
+    await store.addRun(result);
     console.log(`[run] ${id} (${mode}) → ${result.verdict}: ${result.reason}`);
     return result;
   });
 }
 
-app.post('/br/incidents/:id/run', async (req, res) => {
+app.post('/br/incidents/:id/run', ah(async (req, res) => {
   const mode = (['fast', 'timed', 'latency'].includes(req.body?.mode) ? req.body.mode : 'timed') as RunMode;
-  try {
-    res.json(await runIncident(req.params.id, mode, !!req.body?.headed));
-  } catch (e) {
-    res.status(500).json({ error: (e as Error).message });
-  }
-});
+  res.json(await runIncident(req.params.id, mode, !!req.body?.headed));
+}));
 
-app.post('/br/incidents/:id/report', async (req, res) => {
-  const inc = store.incident(req.params.id);
+app.post('/br/incidents/:id/report', ah(async (req, res) => {
+  const inc = await store.incident(req.params.id);
   if (!inc) {
     res.status(404).end();
     return;
   }
-  const report = await generateReport(inc, planFor(inc), store.runs(inc.id));
-  store.setReport(inc.id, report);
+  const report = await generateReport(inc, await planFor(inc), await store.runs(inc.id));
+  await store.setReport(inc.id, report);
   res.json(report);
-});
+}));
 
-app.post('/br/incidents/:id/export', (req, res) => {
-  const inc = store.incident(req.params.id);
+app.post('/br/incidents/:id/export', ah(async (req, res) => {
+  const inc = await store.incident(req.params.id);
   if (!inc) {
     res.status(404).end();
     return;
@@ -199,13 +369,17 @@ app.post('/br/incidents/:id/export', (req, res) => {
   const mode = (req.body?.mode as RunMode) || 'timed';
   fs.mkdirSync(GENERATED_DIR, { recursive: true });
   const file = path.join(GENERATED_DIR, `${inc.id}.spec.ts`);
-  fs.writeFileSync(file, generateSpec(planFor(inc), inc, mode));
+  fs.writeFileSync(file, generateSpec(await planFor(inc), inc, mode));
   res.json({ file: path.relative(path.resolve(GENERATED_DIR, '..'), file) });
-});
+}));
 
 // ---------------- 평가 지표 ----------------
-app.get('/br/stats', (_req, res) => {
-  const incidents = store.incidents().filter((i) => i.source !== 'replay');
+app.get('/br/stats', ah(async (_req, res) => {
+  const incidents = (await store.incidents()).filter((i) => i.source !== 'replay');
+  // 사건별 재현 계획과 실행 결과를 한 번씩만 불러온다
+  const loaded = new Map(
+    await Promise.all(incidents.map(async (i) => [i.id, { plan: await planFor(i), runs: await store.runs(i.id) }] as const)),
+  );
   const groups = new Map<string, Incident[]>();
   for (const i of incidents) {
     const k = scenarioOf(i);
@@ -219,7 +393,7 @@ app.get('/br/stats', (_req, res) => {
     let agreeCompared = 0;
     let agreed = 0;
     for (const i of list) {
-      const plan = planFor(i);
+      const { plan } = loaded.get(i.id)!;
       if (plan.steps.some((s) => s.kind !== 'goto')) generated++;
       rawEvents += plan.stats.rawEventsInWindow;
       steps += plan.stats.steps;
@@ -228,7 +402,7 @@ app.get('/br/stats', (_req, res) => {
     }
     const byMode = Object.fromEntries(
       modes.map((m) => {
-        const latest = list.map((i) => store.runs(i.id).filter((r) => r.mode === m).pop()).filter(Boolean) as RunResult[];
+        const latest = list.map((i) => loaded.get(i.id)!.runs.filter((r) => r.mode === m).pop()).filter(Boolean) as RunResult[];
         return [
           m,
           {
@@ -252,27 +426,33 @@ app.get('/br/stats', (_req, res) => {
     };
   });
   res.json(rows);
-});
+}));
 
-app.post('/br/__clear', (_req, res) => {
-  store.clearAll();
+app.post('/br/__clear', ah(async (_req, res) => {
+  await store.clearAll();
   res.json({ ok: true });
-});
+}));
 
 // 예전에 저장된 사건 중 페이지 URL이 비었거나 API 주소가 들어간 것을 세션 기록으로 보정한다
-function backfillIncidentUrls() {
-  for (const inc of store.incidents()) {
+async function backfillIncidentUrls() {
+  for (const inc of await store.incidents()) {
     if (inc.url && !inc.url.includes('/api/')) continue;
-    const anchor = extractAnchors(store.events(inc.sessionId)).find((a) => a.ts === inc.anchorTs);
+    const anchor = extractAnchors(await store.events(inc.sessionId)).find((a) => a.ts === inc.anchorTs);
     if (anchor?.url && anchor.url !== inc.url) {
       inc.url = anchor.url;
-      store.updateIncident(inc);
+      await store.updateIncident(inc);
       console.log(`[backfill] ${inc.id} url → ${inc.url}`);
     }
   }
 }
-backfillIncidentUrls();
+
+try {
+  await backfillIncidentUrls();
+} catch (e) {
+  // 저장소 연결 문제를 시작 시점에 바로 알 수 있게 한다 (서버는 계속 뜬다)
+  console.error('[store] 시작 점검 실패:', (e as Error).message);
+}
 
 app.listen(PORT, () => {
-  console.log(`Bug Replay 서버: http://localhost:${PORT}  (데모 앱: ${DEMO_URL})`);
+  console.log(`Bug Replay 서버: http://localhost:${PORT}  (데모 앱: ${DEMO_URL}, 저장소: ${store.kind})`);
 });

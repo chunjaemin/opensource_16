@@ -33,7 +33,7 @@ const Player = forwardRef<PlayerHandle, { events: RREvent[]; width?: number; hei
           autoPlay: false,
           skipInactive: true,
           showWarning: false,
-          tags: { 'br:error': '#e5484d', 'br:report': '#f5a524', 'br:action': '#3e63dd', 'br:nav': '#30a46c', 'br:net': '#c0c0c0' },
+          tags: { 'br:error': '#e5484d', 'br:report': '#f5a524', 'br:action': '#3e63dd', 'br:nav': '#30a46c', 'br:net': '#c0c0c0', 'br:identify': '#8e4ec6' },
         } as any,
       });
       player.current = p;

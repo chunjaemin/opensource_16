@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, fmtTime, VERDICT_LABEL, type IncidentRow } from '../api';
+import { api, fmtTime, KIND_LABEL, VERDICT_LABEL, type IncidentRow } from '../api';
 
 export default function IncidentList() {
   const [rows, setRows] = useState<IncidentRow[] | null>(null);
@@ -40,6 +40,7 @@ export default function IncidentList() {
               <th>시각</th>
               <th>유형</th>
               <th>내용</th>
+              <th>사용자</th>
               <th>시나리오</th>
               <th>최근 재현</th>
             </tr>
@@ -50,10 +51,11 @@ export default function IncidentList() {
                 <td><Link to={`/incidents/${r.id}`}>{r.id}</Link></td>
                 <td className="nowrap">{fmtTime(r.anchorTs)}</td>
                 <td>
-                  <span className={`badge ${r.kind}`}>{r.kind === 'error' ? '자동 감지' : '사용자 신고'}</span>
+                  <span className={`badge ${r.kind}`}>{KIND_LABEL[r.kind]}</span>
                   {r.source === 'simulated' && <span className="badge sim">시뮬레이션</span>}
                 </td>
                 <td><Link to={`/incidents/${r.id}`}>{r.title}</Link></td>
+                <td className="nowrap small">{r.userId ? <Link to={`/users?q=${encodeURIComponent(r.userId)}`}>{r.userId}</Link> : <span className="muted">-</span>}</td>
                 <td className="nowrap">{r.scenario}</td>
                 <td className="nowrap">{r.lastRun ? `${VERDICT_LABEL[r.lastRun.verdict]} (${r.runCount}회)` : <span className="muted">미실행</span>}</td>
               </tr>

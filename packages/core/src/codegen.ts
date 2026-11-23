@@ -7,6 +7,7 @@
  */
 import { signalLabel } from './preprocess.ts';
 import { locatorCode, quote } from './selector.ts';
+import { resolveFillValue } from './fixtures.ts';
 import type { Incident, ReproPlan, RunMode } from './types.ts';
 
 export function generateSpec(plan: ReproPlan, incident: Incident, mode: RunMode = 'timed'): string {
@@ -51,11 +52,20 @@ export function generateSpec(plan: ReproPlan, incident: Incident, mode: RunMode 
     } else if (s.kind === 'click') {
       L.push(`  await ${locatorCode(s.locator)}.first().click(); // ${s.description}`);
     } else {
+      const r = resolveFillValue(s);
       const v =
-        s.mask === 'secret'
-          ? `process.env.BR_SECRET_${(s.secretKey || 'value').toUpperCase()} ?? 'test1234'`
-          : quote(s.value ?? '');
-      L.push(`  await ${locatorCode(s.locator)}.first().fill(${v});${s.mask === 'secret' ? ' // 마스킹된 값 → 테스트 픽스처' : ''}`);
+        r.source === 'secret'
+          ? `process.env.BR_SECRET_${(s.secretKey || 'value').toUpperCase()} ?? ${quote(r.value)}`
+          : quote(r.value);
+      const note =
+        r.source === 'secret'
+          ? ' // 마스킹된 값 → 테스트 픽스처'
+          : r.source === 'fixture'
+            ? ` // 형태 보존 마스킹(${s.value}) → 테스트 계정 값`
+            : r.source === 'masked'
+              ? ' // 형태 보존 마스킹 값 그대로 (특수문자가 버그 원인일 수 있음)'
+              : '';
+      L.push(`  await ${locatorCode(s.locator)}.first().fill(${v});${note}`);
     }
   });
   L.push(`  await page.waitForTimeout(1500);`);
@@ -73,8 +83,8 @@ export function generateSpec(plan: ReproPlan, incident: Incident, mode: RunMode 
       }
     }
   } else {
-    L.push(`  // 사용자 신고: "${(incident.reportText || '').replace(/\n/g, ' ')}"`);
-    L.push(`  // 신고 시점에 관찰된(버그) 화면 상태가 다시 나타나면 안 된다.`);
+    L.push(`  // ${incident.kind === 'inquiry' ? '고객 문의' : '사용자 신고'}: "${(incident.reportText || '').replace(/\n/g, ' ')}"`);
+    L.push(`  // 문제 시점에 관찰된(버그) 화면 상태가 다시 나타나면 안 된다.`);
     L.push(`  // TODO: 올바른 기대값을 알고 있다면 toHaveText(기대값)으로 바꾸세요.`);
     for (const [k, v] of Object.entries(plan.expectedState ?? {})) {
       L.push(`  await expect(page.getByTestId(${quote(k)})).not.toHaveText(${quote(v)});`);

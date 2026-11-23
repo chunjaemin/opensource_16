@@ -234,7 +234,8 @@ export function buildPlan(events: RREvent[], incident: Incident): ReproPlan {
   // 신고형: 사용자의 마지막 클릭 때문에 바뀐 화면 상태만 "기대 상태"로 사용
   //   (없으면 구간 시작 대비 바뀐 값 → 그래도 없으면 전체)
   let expectedState: Record<string, string> | undefined;
-  if (incident.kind === 'report') {
+  // 신고형·문의형: 화면 상태로 판정한다
+  if (incident.kind !== 'error') {
     const keysAll = Object.keys(endState).filter((k) => !k.startsWith('br-'));
     const diff = (base?: Record<string, string>) =>
       base ? keysAll.filter((k) => k in base && base[k] !== endState[k]) : [];

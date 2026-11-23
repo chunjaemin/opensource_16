@@ -1,7 +1,7 @@
 import { locatorCode, sameLocator, signalLabel, type RREvent, type RunMode, type RunResult } from '@br/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, fmtTime, MODE_LABEL, VERDICT_LABEL, type IncidentDetailData } from '../api';
+import { api, fmtTime, KIND_LABEL, MODE_LABEL, VERDICT_LABEL, type IncidentDetailData } from '../api';
 import Player, { type PlayerHandle } from '../components/Player';
 
 export default function IncidentDetail() {
@@ -30,10 +30,18 @@ export default function IncidentDetail() {
       <div className="panel head">
         <Link to="/" className="muted small">← 사건 목록</Link>
         <h2>
-          <span className={`badge ${incident.kind}`}>{incident.kind === 'error' ? '자동 감지' : '사용자 신고'}</span> {incident.title}
+          <span className={`badge ${incident.kind}`}>{KIND_LABEL[incident.kind]}</span> {incident.title}
         </h2>
         <div className="muted small">
-          {incident.id} · {fmtTime(incident.anchorTs)} · {incident.scenario} · 세션 {incident.sessionId} · {incident.url}
+          {incident.id} · {fmtTime(incident.anchorTs)} · {incident.scenario} · <Link to={`/sessions/${incident.sessionId}`}>세션 {incident.sessionId}</Link> · {incident.url}
+        </div>
+        <div className="small">
+          사용자:{" "}
+          {(data.session?.userId ?? incident.userId) ? (
+            <Link to={`/users?q=${encodeURIComponent((data.session?.userId ?? incident.userId)!)}`}>{data.session?.userId ?? incident.userId}</Link>
+          ) : (
+            <span className="muted">비로그인</span>
+          )}
         </div>
       </div>
 
@@ -56,7 +64,7 @@ export default function IncidentDetail() {
             <h3>② 오류 근거</h3>
             {incident.reportText && (
               <div className="callout">
-                <b>사용자 신고:</b> “{incident.reportText}”
+                <b>{incident.kind === 'inquiry' ? '고객 문의' : '사용자 신고'}:</b> “{incident.reportText}”
               </div>
             )}
             {incident.signals.map((s, i) => (
@@ -75,7 +83,7 @@ export default function IncidentDetail() {
             ))}
             {plan.expectedState && (
               <>
-                <div className="small muted">신고 시점 화면 상태 (rrweb 스냅샷에서 복원, 구간 동안 바뀐 값):</div>
+                <div className="small muted">문제 시점 화면 상태 (rrweb 스냅샷에서 복원, 구간 동안 바뀐 값):</div>
                 <table className="table small">
                   <tbody>
                     {Object.entries(plan.expectedState).map(([k, v]) => (
@@ -123,7 +131,7 @@ export default function IncidentDetail() {
                   )}
                 </li>
               ))}
-              <li className="anchor">💥 {incident.kind === 'error' ? '오류 발생' : '사용자 신고'}</li>
+              <li className="anchor">💥 {incident.kind === 'error' ? '오류 발생' : incident.kind === 'inquiry' ? '고객 문의 (확인된 시점)' : '사용자 신고'}</li>
             </ol>
           </section>
 
@@ -233,7 +241,7 @@ function RunCard({ r, steps, onReplay }: { r: RunResult; steps: number; onReplay
       {r.stateDiff && (
         <table className="table small">
           <thead>
-            <tr><th>요소</th><th>신고 시점</th><th>재현 결과</th><th /></tr>
+            <tr><th>요소</th><th>문제 시점</th><th>재현 결과</th><th /></tr>
           </thead>
           <tbody>
             {r.stateDiff.map((d) => (

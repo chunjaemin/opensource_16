@@ -1,5 +1,20 @@
+import { identifyUser } from '@br/recorder';
 import { useEffect, useState } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+
+interface LoginUser {
+  name: string;
+  userId: string;
+}
+
+const USER_STORAGE = 'demo_user';
+const loadUser = (): LoginUser | null => {
+  try {
+    return JSON.parse(localStorage.getItem(USER_STORAGE) || 'null');
+  } catch {
+    return null;
+  }
+};
 
 interface Product {
   id: number;
@@ -12,7 +27,21 @@ const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 
 export default function App() {
   const [cartCount, setCartCount] = useState(0);
-  const [user, setUser] = useState<string | null>(null);
+  const [user, setUser] = useState<LoginUser | null>(loadUser);
+
+  // 로그인 상태를 수집 SDK에 알린다 → 이후 기록에 사용자 ID가 붙는다
+  useEffect(() => {
+    identifyUser(user?.userId ?? null);
+  }, [user]);
+
+  const login = (u: LoginUser) => {
+    localStorage.setItem(USER_STORAGE, JSON.stringify(u));
+    setUser(u);
+  };
+  const logout = () => {
+    localStorage.removeItem(USER_STORAGE);
+    setUser(null);
+  };
 
   return (
     <div className="shop">
@@ -21,7 +50,14 @@ export default function App() {
         <nav>
           <Link to="/">홈</Link>
           <Link to="/search">검색</Link>
-          {user ? <span className="user">{user}님</span> : <Link to="/login">로그인</Link>}
+          {user ? (
+            <>
+              <span className="user">{user.name}님</span>
+              <button type="button" className="linklike" onClick={logout}>로그아웃</button>
+            </>
+          ) : (
+            <Link to="/login">로그인</Link>
+          )}
           <span className="cart" data-testid="cart-count">장바구니 {cartCount}</span>
         </nav>
       </header>
@@ -29,7 +65,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/search" element={<Search />} />
-          <Route path="/login" element={<Login onLogin={setUser} />} />
+          <Route path="/login" element={<Login onLogin={login} />} />
           <Route path="/products/:id" element={<ProductPage onAdded={setCartCount} />} />
         </Routes>
       </main>
@@ -89,7 +125,7 @@ function Search() {
 }
 
 /** [버그 1] 서버가 '+'가 포함된 이메일에 500을 반환 */
-function Login({ onLogin }: { onLogin: (name: string) => void }) {
+function Login({ onLogin }: { onLogin: (u: LoginUser) => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
@@ -112,7 +148,7 @@ function Login({ onLogin }: { onLogin: (name: string) => void }) {
       setMessage(data.error);
       return;
     }
-    onLogin(data.name);
+    onLogin({ name: data.name, userId: data.userId });
     navigate('/');
   };
 
@@ -127,7 +163,7 @@ function Login({ onLogin }: { onLogin: (name: string) => void }) {
         <input id="password" type="password" name="password" value={password} onChange={(e) => setPassword(e.target.value)} />
         <button type="submit">로그인</button>
         <div data-testid="login-message" className="error">{message}</div>
-        <div className="muted">테스트 계정 비밀번호: test1234</div>
+        <div className="muted">시연용 계정: tester@demo.com / test1234</div>
       </form>
     </>
   );

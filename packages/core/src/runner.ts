@@ -13,6 +13,7 @@ import { chromium, type Locator, type Page } from 'playwright';
 import { normMessage, normPath } from './preprocess.ts';
 import type { LocatorSpec, ReproPlan, RunMode, RunResult, Signal, StepResult } from './types.ts';
 import { judge } from './verdict.ts';
+import { DEFAULT_FIXTURES, DEFAULT_SECRETS, resolveFillValue } from './fixtures.ts';
 
 export interface RunOptions {
   runId: string;
@@ -21,10 +22,11 @@ export interface RunOptions {
   mode: RunMode;
   headed?: boolean;
   secrets?: Record<string, string>;
+  /** 형태 보존 마스킹 칸에 넣을 테스트 값 (입력칸 이름 → 값) */
+  fixtures?: Record<string, string>;
 }
 
 const STEP_TIMEOUT = 5000;
-const DEFAULT_SECRETS: Record<string, string> = { password: 'test1234' };
 
 function resolve(page: Page, l: LocatorSpec): Locator {
   switch (l.strategy) {
@@ -91,6 +93,7 @@ export async function runPlan(plan: ReproPlan, opts: RunOptions): Promise<RunRes
   }
 
   const secrets = { ...DEFAULT_SECRETS, ...opts.secrets };
+  const fixtures = { ...DEFAULT_FIXTURES, ...opts.fixtures };
   const stepResults: StepResult[] = [];
   for (let i = 0; i < plan.steps.length; i++) {
     const s = plan.steps[i];
@@ -107,7 +110,7 @@ export async function runPlan(plan: ReproPlan, opts: RunOptions): Promise<RunRes
       if (s.kind === 'click') {
         await loc.first().click({ timeout: STEP_TIMEOUT });
       } else {
-        const value = s.mask === 'secret' ? secrets[s.secretKey || 'password'] ?? '' : s.value ?? '';
+        const { value } = resolveFillValue(s, fixtures, secrets);
         await loc.first().fill(value, { timeout: STEP_TIMEOUT });
       }
       stepResults.push({ index: i, ok: true, matchedCount });
@@ -119,7 +122,7 @@ export async function runPlan(plan: ReproPlan, opts: RunOptions): Promise<RunRes
   await sleep(1500);
 
   let stateDiff: RunResult['stateDiff'];
-  if (plan.anchorKind === 'report' && plan.expectedState) {
+  if (plan.anchorKind !== 'error' && plan.expectedState) {
     const keys = Object.keys(plan.expectedState);
     const actual = await page.evaluate((ks: string[]) => {
       return ks.map((k) => {

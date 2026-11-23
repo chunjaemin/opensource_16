@@ -48,6 +48,10 @@ export function initRecorder(opts: RecorderOptions = {}) {
     sessionStorage.setItem(sessionKey, sessionId);
   }
 
+  // 로그인 사용자 ID: identifyUser()로 설정. 새로고침해도 같은 탭이면 유지된다
+  const userKey = 'br_user';
+  let userId: string | null = sessionStorage.getItem(userKey);
+
   const originalFetch = window.fetch.bind(window);
   let buffer: unknown[] = [];
 
@@ -59,7 +63,7 @@ export function initRecorder(opts: RecorderOptions = {}) {
       await originalFetch(`${endpoint}/br/collect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId, source, runId: replayRunId, events, userAgent: navigator.userAgent }),
+        body: JSON.stringify({ sessionId, source, runId: replayRunId, userId, events, userAgent: navigator.userAgent }),
         keepalive: true,
       });
     } catch {
@@ -241,7 +245,26 @@ export function initRecorder(opts: RecorderOptions = {}) {
     void flush();
   });
 
-  (window as any).__bugReplay = { sessionId, flush };
+  function identify(id: string | null) {
+    const next = id ? String(id).slice(0, 200) : null;
+    if (next === userId) return;
+    userId = next;
+    if (next) sessionStorage.setItem(userKey, next);
+    else sessionStorage.removeItem(userKey);
+    // 타임라인에도 남겨 리플레이에서 "언제 로그인/로그아웃했는지" 보이게 한다
+    custom('br:identify', { userId: next });
+    void flush();
+  }
+
+  (window as any).__bugReplay = { sessionId, flush, identify };
+}
+
+/**
+ * 로그인/로그아웃 시 호출: 이후 전송되는 기록에 사용자 ID가 붙어 대시보드에서 ID로 세션을 찾을 수 있다.
+ * (같은 세션의 로그인 전 기록도 서버에서 이 사용자에게 연결된다)
+ */
+export function identifyUser(userId: string | null) {
+  (window as any).__bugReplay?.identify(userId);
 }
 
 function mountReportWidget(onSubmit: (text: string) => void) {

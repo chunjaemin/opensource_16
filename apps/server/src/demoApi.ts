@@ -25,6 +25,12 @@ demoApi.post('/__reset', (_req, res) => {
   res.json({ ok: true });
 });
 
+/**
+ * 시연용 계정. 비밀번호는 재현 실행기가 마스킹된 비밀번호 자리에 넣는 값(test1234)과 같게 둔다.
+ * (버그 1: 이메일에 '+'가 있으면 계정 확인 전에 500 → 'tester+shop@demo.com'으로 재현)
+ */
+const ACCOUNTS = [{ email: 'tester@demo.com', password: 'test1234', name: '테스터' }];
+
 demoApi.post('/login', (req, res) => {
   const { email = '', password = '' } = req.body ?? {};
   if (String(email).includes('+')) {
@@ -32,11 +38,13 @@ demoApi.post('/login', (req, res) => {
     res.status(500).json({ error: 'Internal Server Error' });
     return;
   }
-  if (password !== 'test1234') {
+  const account = ACCOUNTS.find((a) => a.email === String(email).trim().toLowerCase());
+  if (!account || password !== account.password) {
     res.status(401).json({ error: '이메일 또는 비밀번호가 올바르지 않습니다.' });
     return;
   }
-  res.json({ token: 'demo-token', name: String(email).split('@')[0] });
+  // userId: 계정 식별자 (데모에서는 이메일). 고객 문의가 오면 이 값으로 세션을 찾는다
+  res.json({ token: 'demo-token', name: account.name, userId: account.email });
 });
 
 demoApi.get('/products', (_req, res) => {
