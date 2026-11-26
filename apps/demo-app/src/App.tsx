@@ -45,8 +45,9 @@ export default function App() {
 
   return (
     <div className="shop">
+      <div className="announcement">EVERYDAY ESSENTIALS · 매일을 위한 편안한 옷</div>
       <header>
-        <Link to="/" className="logo">🛒 DemoShop</Link>
+        <Link to="/" className="logo"><span className="brand-mark" aria-hidden="true">DEMO<br/>SHOP</span><span>DemoShop</span></Link>
         <nav>
           <Link to="/">홈</Link>
           <Link to="/search">검색</Link>
@@ -69,14 +70,19 @@ export default function App() {
           <Route path="/products/:id" element={<ProductPage onAdded={setCartCount} />} />
         </Routes>
       </main>
+      <footer className="shop-footer"><strong>DemoShop</strong><p>일상을 위한 베이직웨어</p><small>웹 오류 분석 프로젝트용 데모 스토어 · 실제 결제 없음</small></footer>
     </div>
   );
+}
+
+function ProductArt({ id, big = false }: { id: number; big?: boolean }) {
+  return <div className={`thumb${big ? ' big' : ''}`}><img src={`/images/product-${id >= 1 && id <= 5 ? id : 1}.svg`} alt="" /></div>;
 }
 
 function ProductCard({ p }: { p: Product }) {
   return (
     <Link to={`/products/${p.id}`} className="card">
-      <div className="thumb">👕</div>
+      <ProductArt id={p.id} />
       <div className="name">{p.name}</div>
       <div className="price">{won(p.price)}</div>
     </Link>
@@ -90,7 +96,11 @@ function Home() {
   }, []);
   return (
     <>
-      <h1>오늘의 추천 상품</h1>
+      <section className="hero">
+        <div className="hero-copy"><span className="eyebrow">DAILY COLLECTION / 01</span><h1>매일 입는 옷,<br/>매일의 편안함.</h1><p>기본에 충실한 디자인. 당신의 일상을 채우는 베이직웨어.</p><a className="hero-cta" href="#recommendations">상품 둘러보기</a></div>
+        <div className="hero-art"><ProductArt id={1} /><ProductArt id={2} /></div>
+      </section>
+      <section className="collection-heading" id="recommendations"><div><span className="eyebrow">ESSENTIAL PICKS</span><h1>오늘의 추천 상품</h1></div><span className="muted">{list.length}개 상품</span></section>
       <div className="grid">{list.map((p) => <ProductCard key={p.id} p={p} />)}</div>
     </>
   );
@@ -217,7 +227,7 @@ function ProductPage({ onAdded }: { onAdded: (n: number) => void }) {
 
   return (
     <div className="detail">
-      <div className="thumb big">👕</div>
+      <ProductArt id={Number(id)} big />
       <div>
         <h1 data-testid="product-name">{product ? product.name : '불러오는 중…'}</h1>
         <p className="muted">{product?.description}</p>
