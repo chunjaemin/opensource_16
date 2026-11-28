@@ -102,7 +102,7 @@ function Recording({ id, player, anchorTs, windowStart, onReady }: {
   return (
     <>
       <p className="recording-time small muted">녹화 시작 <time dateTime={new Date(events[0].timestamp).toISOString()}>{fmtTime(events[0].timestamp)}</time></p>
-      <Player ref={player} events={events} initialTs={anchorTs === undefined ? undefined : anchorTs - 3000}
+      <Player ref={player} events={events} initialTs={anchorTs} skipInactive={false}
         onTimeChange={onTimeChange} onReady={onReady} />
       {anchorTs !== undefined && windowStart !== undefined && (
         <div className="replay-bar">

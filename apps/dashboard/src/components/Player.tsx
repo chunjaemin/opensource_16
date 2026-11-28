@@ -19,10 +19,11 @@ const Player = forwardRef<PlayerHandle, {
   width?: number;
   height?: number;
   initialTs?: number;
+  skipInactive?: boolean;
   onTimeChange?: (timestamp: number) => void;
   onReady?: () => void;
 }>(
-  function Player({ events, width, height, initialTs, onTimeChange, onReady }, ref) {
+  function Player({ events, width, height, initialTs, skipInactive = true, onTimeChange, onReady }, ref) {
     const wrap = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLDivElement>(null);
     const player = useRef<RRPlayer | null>(null);
@@ -64,7 +65,8 @@ const Player = forwardRef<PlayerHandle, {
           width: size.current.w,
           height: size.current.h,
           autoPlay: false,
-          skipInactive: true,
+          skipInactive,
+          speedOption: [0.5, 1, 2, 4, 8],
           showWarning: false,
           tags: { 'br:error': '#e5484d', 'br:report': '#f5a524', 'br:action': '#3e63dd', 'br:nav': '#30a46c', 'br:net': '#c0c0c0', 'br:identify': '#8e4ec6' },
         } as any,
@@ -84,7 +86,7 @@ const Player = forwardRef<PlayerHandle, {
         p.$destroy?.(); // Svelte 컴포넌트 정리
         player.current = null;
       };
-    }, [events, initialTs, ready]);
+    }, [events, initialTs, ready, skipInactive]);
 
     // 크기만 바뀌면 다시 만들지 않고 크기만 조정 (재생 위치 유지)
     useEffect(() => {
