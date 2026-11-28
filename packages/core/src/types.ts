@@ -172,12 +172,15 @@ export interface CodeAnalysis {
     side: 'frontend' | 'backend' | 'both' | 'unknown';
     confidence: 'low' | 'medium' | 'high';
     title: string;
-    explanation: string;
+    /** 원인 흐름: 단계마다 한 문장 + 코드 위치 + 실제 값 계산 */
+    chain?: { what: string; where: string; calc: string }[];
+    /** 예전 형식(줄글 설명) */
+    explanation?: string;
   } | null;
   otherSuspects?: { file: string; line: number; reason: string; confidence: 'low' | 'medium' | 'high' }[];
   /** 관찰된 현상 ↔ 코드 연결 */
   evidence?: { observation: string; code: string }[];
-  fixes?: { file: string; description: string; diff: string }[];
+  fixes?: { file: string; description: string; pros?: string[]; cons?: string[]; diff: string }[];
   caveats?: string;
   model?: string;
   error?: string;
@@ -298,6 +301,8 @@ export interface AiReport {
   fallback: boolean;
   fallbackReason?: string;
   summary: string;
+  /** 증상: 기대 vs 실제, 세부 증상, 발생 조건 (예전 리포트에는 없음) */
+  symptom?: { title: string; expected: string; actual: string; details: string[]; conditions: string[] };
   observed: { fact: string; evidence: string }[];
   hypotheses: { cause: string; confidence: 'low' | 'medium' | 'high'; reasoning: string }[];
   reproSteps: string[];
