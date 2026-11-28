@@ -2,8 +2,8 @@ import { matchSignal, signalLabel, type RunResult, type Signal } from '@br/core'
 import { Link } from 'react-router-dom';
 import { fmtTime, MODE_LABEL, VERDICT_LABEL } from '../api';
 
-function ReplayLink({ sessionId }: { sessionId: string }) {
-  return <Link to={`/sessions/${encodeURIComponent(sessionId)}`}>재실행 영상 보기</Link>;
+function ReplayLink({ sessionId, incidentId }: { sessionId: string; incidentId: string }) {
+  return <Link to={`/sessions/${encodeURIComponent(sessionId)}`} state={{ incidentId }}>재실행 영상 보기</Link>;
 }
 
 function SignalEvidence({ original, observed }: { original: Signal[]; observed: Signal[] }) {
@@ -38,7 +38,8 @@ function SignalEvidence({ original, observed }: { original: Signal[]; observed: 
   );
 }
 
-export default function IncidentRunEvidence({ latestRun, runs, originalSignals }: {
+export default function IncidentRunEvidence({ incidentId, latestRun, runs, originalSignals }: {
+  incidentId: string;
   latestRun: RunResult;
   runs: RunResult[];
   originalSignals: Signal[];
@@ -50,7 +51,7 @@ export default function IncidentRunEvidence({ latestRun, runs, originalSignals }
     <section className="panel run-evidence" aria-labelledby="run-evidence-heading">
       <div className="run-evidence-heading">
         <h3 id="run-evidence-heading">재현 결과</h3>
-        {latestRun.replaySessionId && <ReplayLink sessionId={latestRun.replaySessionId} />}
+        {latestRun.replaySessionId && <ReplayLink incidentId={incidentId} sessionId={latestRun.replaySessionId} />}
       </div>
       <p className="run-evidence-reason">{latestRun.reason}</p>
 
@@ -89,7 +90,7 @@ export default function IncidentRunEvidence({ latestRun, runs, originalSignals }
               <li key={run.id}>
                 <span><strong>{VERDICT_LABEL[run.verdict]}</strong> · {MODE_LABEL[run.mode]}</span>
                 <span className="small">{fmtTime(run.startedAt)} · {(run.durationMs / 1000).toFixed(1)}초</span>
-                {run.replaySessionId && <ReplayLink sessionId={run.replaySessionId} />}
+                {run.replaySessionId && <ReplayLink incidentId={incidentId} sessionId={run.replaySessionId} />}
               </li>
             ))}
           </ul>
