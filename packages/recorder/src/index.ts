@@ -56,19 +56,22 @@ export function initRecorder(opts: RecorderOptions = {}) {
   let buffer: unknown[] = [];
 
   async function flush() {
-    if (!buffer.length) return;
+    if (!buffer.length) return true;
     const events = buffer;
     buffer = [];
     try {
-      await originalFetch(`${endpoint}/br/collect`, {
+      const response = await originalFetch(`${endpoint}/br/collect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId, source, runId: replayRunId, userId, events, userAgent: navigator.userAgent }),
         keepalive: true,
       });
+      if (response.ok) return true;
     } catch {
-      buffer = events.concat(buffer); // 실패 시 다음에 재전송
+      // 연결이 돌아오면 다음 전송에서 함께 보낸다.
     }
+    buffer = events.concat(buffer);
+    return false;
   }
 
   const shapeMask = (v: string) => v.replace(/[A-Za-z]/g, 'x').replace(/[0-9]/g, '0').replace(/[가-힣]/g, '가');
@@ -242,7 +245,7 @@ export function initRecorder(opts: RecorderOptions = {}) {
 
   if (opts.reportButton !== false && !replayRunId) mountReportWidget((text) => {
     custom('br:report', { text, url: location.href });
-    void flush();
+    return flush();
   });
 
   function identify(id: string | null) {
@@ -267,33 +270,57 @@ export function identifyUser(userId: string | null) {
   (window as any).__bugReplay?.identify(userId);
 }
 
-function mountReportWidget(onSubmit: (text: string) => void) {
+export function openReportWidget() {
+  document.querySelector<HTMLButtonElement>(`[${WIDGET_ATTR}] [data-br-open]`)?.click();
+}
+
+function mountReportWidget(onSubmit: (text: string) => Promise<boolean>) {
   const root = document.createElement('div');
   root.setAttribute(WIDGET_ATTR, '');
-  root.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;font-family:system-ui,sans-serif';
+  root.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999';
   root.innerHTML = `
-    <div data-br-panel style="display:none;width:280px;padding:12px;margin-bottom:8px;background:#fff;border:1px solid #ddd;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.15)">
-      <div style="font-weight:600;margin-bottom:6px">문제 신고</div>
-      <textarea data-br-text rows="3" placeholder="어떤 문제가 있었나요?" style="width:100%;box-sizing:border-box;resize:vertical"></textarea>
-      <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
-        <button data-br-cancel type="button">취소</button>
-        <button data-br-send type="button" style="background:#e5484d;color:#fff;border:0;border-radius:6px;padding:4px 10px">보내기</button>
-      </div>
-    </div>
-    <button data-br-open type="button" style="float:right;background:#111;color:#fff;border:0;border-radius:999px;padding:10px 14px;cursor:pointer">🐞 문제 신고</button>`;
-  const panel = root.querySelector<HTMLElement>('[data-br-panel]')!;
+    <div data-br-status role="status"></div>
+    <button data-br-open type="button" aria-label="🐞 문제 신고" aria-haspopup="dialog">문제 신고</button>
+    <dialog data-br-panel aria-labelledby="br-report-title">
+      <form>
+        <h2 id="br-report-title">문제 신고</h2>
+        <p>값이나 화면이 예상과 다르게 보인 상황을 알려주세요.</p>
+        <p data-br-context></p>
+        <label for="br-report-message">어떤 문제가 있었나요?</label>
+        <textarea id="br-report-message" data-br-text rows="3" placeholder="어떤 문제가 있었나요?" required></textarea>
+        <footer>
+          <button data-br-cancel type="button">취소</button>
+          <button data-br-send type="submit">신고 보내기</button>
+        </footer>
+      </form>
+    </dialog>`;
+  const panel = root.querySelector<HTMLDialogElement>('[data-br-panel]')!;
   const text = root.querySelector<HTMLTextAreaElement>('[data-br-text]')!;
+  const context = root.querySelector<HTMLElement>('[data-br-context]')!;
+  const status = root.querySelector<HTMLElement>('[data-br-status]')!;
+  const send = root.querySelector<HTMLButtonElement>('[data-br-send]')!;
+  let statusTimer: number | undefined;
   root.querySelector('[data-br-open]')!.addEventListener('click', () => {
-    panel.style.display = 'block';
+    const heading = document.querySelector('main h1')?.textContent?.trim();
+    context.textContent = [heading, location.pathname].filter(Boolean).join(' · ');
+    if (!panel.open) panel.showModal();
     text.focus();
   });
-  root.querySelector('[data-br-cancel]')!.addEventListener('click', () => (panel.style.display = 'none'));
-  root.querySelector('[data-br-send]')!.addEventListener('click', () => {
-    if (!text.value.trim()) return;
-    onSubmit(text.value.trim());
+  root.querySelector('[data-br-cancel]')!.addEventListener('click', () => panel.close());
+  panel.querySelector('form')!.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const message = text.value.trim();
+    if (!message || send.disabled) return;
+    send.disabled = true;
+    send.textContent = '보내는 중…';
+    const sent = await onSubmit(message);
+    send.disabled = false;
+    send.textContent = '신고 보내기';
     text.value = '';
-    panel.style.display = 'none';
-    alert('신고가 접수되었습니다. 감사합니다!');
+    panel.close();
+    status.textContent = sent ? '문제 신고를 보냈습니다.' : '전송에 실패했습니다. 연결이 복구되면 다시 시도합니다.';
+    window.clearTimeout(statusTimer);
+    statusTimer = window.setTimeout(() => { status.textContent = ''; }, 4000);
   });
   const attach = () => document.body.appendChild(root);
   if (document.body) attach();
