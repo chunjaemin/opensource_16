@@ -57,7 +57,7 @@ const scenarios: Record<string, (page: Page) => Promise<boolean>> = {
   async search(page) {
     await page.goto(BASE);
     await wander(page);
-    await page.getByRole('link', { name: '검색' }).click();
+    await page.getByRole('link', { name: '검색', exact: true }).click();
     await pause(page);
     const input = page.getByLabel('검색어');
     await typeLikeHuman(page, input, '셔츠');
