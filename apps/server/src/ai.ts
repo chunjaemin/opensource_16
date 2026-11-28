@@ -43,7 +43,8 @@ const SYSTEM = `당신은 웹 서비스 버그를 분석하는 시니어 QA 엔�
 - observed에는 입력 데이터에서 직접 확인되는 사실만 넣고, evidence에 근거 위치(단계 번호, 오류 신호 번호, 실행 결과)를 적습니다.
 - 원인 추정은 반드시 hypotheses에만 넣고, 근거의 강도에 맞게 confidence를 정합니다.
 - 입력값 중 마스킹된 값은 추측하지 않습니다.
-- 신고형·문의형(오류 없는 UI 버그)이면 expectedState(신고 시점 화면)를 보고 무엇이 이상한지 추론하고, 올바른 기대값을 검증하는 assertion을 제안합니다.`;
+- 신고형·문의형(오류 없는 UI 버그)이면 expectedState(신고 시점 화면)를 보고 무엇이 이상한지 추론하고, 올바른 기대값을 검증하는 assertion을 제안합니다.
+- codeAnalysis가 있으면 코드를 직접 읽고 찾은 원인입니다. summary는 그 원인(무엇이 왜 잘못됐는지)을 중심으로 쓰고, hypotheses는 그와 모순되지 않게 보완적인 가능성만 넣습니다. 파일 경로·줄 번호는 화면에 따로 보이므로 summary에 쓰지 않습니다.`;
 
 function buildInput(incident: Incident, plan: ReproPlan, runs: RunResult[]) {
   return {
@@ -71,6 +72,18 @@ function buildInput(incident: Incident, plan: ReproPlan, runs: RunResult[]) {
   };
 }
 
+/** 리포트용 입력: 코드 원인 분석이 끝났으면 그 결과도 함께 준다 */
+function buildReportInput(incident: Incident, plan: ReproPlan, runs: RunResult[]) {
+  const ca = incident.codeAnalysis;
+  return {
+    ...buildInput(incident, plan, runs),
+    codeAnalysis:
+      ca?.status === 'done'
+        ? { rootCause: ca.rootCause, evidence: ca.evidence, otherSuspects: ca.otherSuspects, caveats: ca.caveats }
+        : undefined,
+  };
+}
+
 export async function generateReport(incident: Incident, plan: ReproPlan, runs: RunResult[]): Promise<AiReport> {
   try {
     const client = new Anthropic();
@@ -81,7 +94,7 @@ export async function generateReport(incident: Incident, plan: ReproPlan, runs: 
       fallbacks: 'default',
       output_config: { effort: 'low', format: betaZodOutputFormat(ReportSchema) },
       system: SYSTEM,
-      messages: [{ role: 'user', content: JSON.stringify(buildInput(incident, plan, runs), null, 2) }],
+      messages: [{ role: 'user', content: JSON.stringify(buildReportInput(incident, plan, runs), null, 2) }],
     });
     if (res.stop_reason === 'refusal') throw new Error('모델이 요청을 거절했습니다.');
     const out = res.parsed_output;

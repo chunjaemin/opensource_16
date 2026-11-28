@@ -1,5 +1,5 @@
 import type { RREvent } from '@br/core';
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import rrwebPlayer from 'rrweb-player';
 import 'rrweb-player/dist/style.css';
 
@@ -8,11 +8,23 @@ export interface PlayerHandle {
   gotoTs: (ts: number, play?: boolean) => void;
 }
 
+type RRPlayer = rrwebPlayer & { $set?: (p: Record<string, unknown>) => void; $destroy?: () => void };
+
+/** 화면 영역 세로/가로 비율 (width를 주지 않으면 부모 너비에 맞춤) */
+const ASPECT = 0.6;
+
 /** rrweb-player 래퍼: 오류·신고·행동 커스텀 이벤트를 타임라인에 색으로 표시 */
 const Player = forwardRef<PlayerHandle, { events: RREvent[]; width?: number; height?: number; initialTs?: number }>(
-  function Player({ events, width = 600, height = 380, initialTs }, ref) {
+  function Player({ events, width, height, initialTs }, ref) {
+    const wrap = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLDivElement>(null);
-    const player = useRef<rrwebPlayer | null>(null);
+    const player = useRef<RRPlayer | null>(null);
+    const [autoW, setAutoW] = useState(0);
+
+    const w = width ?? autoW;
+    const h = height ?? Math.round(w * ASPECT);
+    const size = useRef({ w, h });
+    size.current = { w, h };
 
     useImperativeHandle(ref, () => ({
       gotoTs(ts, play = false) {
@@ -21,31 +33,51 @@ const Player = forwardRef<PlayerHandle, { events: RREvent[]; width?: number; hei
       },
     }));
 
+    // 부모 너비 추적
     useEffect(() => {
-      if (!box.current || events.length < 2) return;
+      if (width || !wrap.current) return;
+      const ro = new ResizeObserver(([e]) => setAutoW(Math.floor(e.contentRect.width)));
+      ro.observe(wrap.current);
+      return () => ro.disconnect();
+    }, [width]);
+
+    const ready = w > 0;
+    useEffect(() => {
+      if (!ready || !box.current || events.length < 2) return;
       box.current.innerHTML = '';
       const p = new rrwebPlayer({
         target: box.current,
         props: {
           events: events as any,
-          width,
-          height,
+          width: size.current.w,
+          height: size.current.h,
           autoPlay: false,
           skipInactive: true,
           showWarning: false,
           tags: { 'br:error': '#e5484d', 'br:report': '#f5a524', 'br:action': '#3e63dd', 'br:nav': '#30a46c', 'br:net': '#c0c0c0', 'br:identify': '#8e4ec6' },
         } as any,
-      });
+      }) as RRPlayer;
       player.current = p;
       if (initialTs) p.goto(Math.max(0, initialTs - events[0].timestamp), false);
       return () => {
-        (p as unknown as { $destroy?: () => void }).$destroy?.(); // Svelte 컴포넌트 정리
+        p.$destroy?.(); // Svelte 컴포넌트 정리
         player.current = null;
       };
-    }, [events, width, height, initialTs]);
+    }, [events, initialTs, ready]);
 
-    if (events.length < 2) return <div className="empty">기록된 이벤트가 없습니다.</div>;
-    return <div ref={box} className="player" />;
+    // 크기만 바뀌면 다시 만들지 않고 크기만 조정 (재생 위치 유지)
+    useEffect(() => {
+      const p = player.current;
+      if (!p || !w) return;
+      p.$set?.({ width: w, height: h });
+      p.triggerResize();
+    }, [w, h]);
+
+    return (
+      <div ref={wrap} className="player-wrap">
+        {events.length < 2 ? <div className="empty">기록된 이벤트가 없습니다.</div> : <div ref={box} className="player" />}
+      </div>
+    );
   },
 );
 

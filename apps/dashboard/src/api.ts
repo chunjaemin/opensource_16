@@ -9,6 +9,8 @@ export interface IncidentDetailData {
   code: Record<RunMode, string>;
   runs: RunResult[];
   report: AiReport | null;
+  /** 서버가 AI 리포트를 만들고 있는 중 */
+  reportPending?: boolean;
 }
 
 export type SessionIncident = Pick<Incident, 'id' | 'kind' | 'title' | 'anchorTs'>;

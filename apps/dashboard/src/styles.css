@@ -38,7 +38,10 @@ pre.stack { max-height: 160px; }
 .badge.error { background: #ffe5e5; color: #c62a2f; }
 .badge.report { background: #fff1d6; color: #a35200; }
 .badge.sim { background: #eceef2; color: #555; }
-.player { margin: 4px 0; }
+.player-wrap { width: 100%; }
+.player { margin: 4px 0 10px; }
+/* rrweb-player 기본 float:left 때문에 패널이 플레이어를 감싸지 못하던 문제 */
+.player .rr-player { float: none; box-shadow: 0 0 0 1px #e3e5ea; }
 .empty { padding: 40px; text-align: center; color: #888; background: #f7f7f9; border-radius: 8px; }
 .legend span { margin-right: 10px; }
 .signal { padding: 8px 0; border-bottom: 1px dashed #eee; }
@@ -47,7 +50,7 @@ pre.stack { max-height: 160px; }
 ol.steps { padding-left: 22px; margin: 8px 0 0; }
 ol.steps li { padding: 6px 4px; border-bottom: 1px solid #f0f1f4; cursor: pointer; }
 ol.steps li:hover { background: #f7f8fb; }
-ol.steps li.anchor { color: #d93036; font-weight: 600; cursor: default; list-style: none; margin-left: -18px; }
+ol.steps li.anchor { color: #d93036; font-weight: 600; list-style: none; margin-left: -18px; }
 .run { border: 1px solid #e3e5ea; border-left-width: 4px; border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
 .run.reproduced { border-left-color: #30a46c; }
 .run.not_reproduced { border-left-color: #f5a524; }
@@ -80,3 +83,23 @@ pre.codeblock > div.del { background: rgba(229, 72, 77, .25); }
 .fix { margin-bottom: 10px; }
 details.collected { margin-top: 10px; }
 details.collected .snippet { margin: 8px 0 14px; }
+
+/* ---- 버그 리포트 상세: 리플레이 고정 + 문서 ---- */
+.doc-layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; }
+.doc-side .sticky { position: sticky; top: 16px; }
+.doc-main > .panel h3 { font-size: 16px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; background: #f1f2f5; border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.chip code { background: #fff; }
+.lead { font-size: 15px; line-height: 1.65; margin: 12px 0 0; }
+.legend span { margin-right: 6px; }
+ol.steps li.anchor .anchor-reason { color: #5b606b; font-weight: 400; margin-top: 4px; }
+details.more { margin-top: 12px; }
+details.more > summary { cursor: pointer; }
+details.more[open] > summary { margin-bottom: 8px; }
+.root-cause .rc-title { font-size: 15px; margin-bottom: 4px; }
+.root-cause p { margin: 8px 0 0; line-height: 1.6; }
+ul.hyps { padding-left: 18px; }
+ul.hyps li { margin-bottom: 8px; }
+.assertion { background: #f4f6ff; border-left: 3px solid #3e63dd; border-radius: 4px; padding: 8px 12px; line-height: 1.6; white-space: pre-wrap; }
+@media (max-width: 1100px) { .doc-layout { grid-template-columns: 1fr; } .doc-side .sticky { position: static; } }

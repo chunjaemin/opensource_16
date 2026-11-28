@@ -117,8 +117,10 @@ async function collect(
       await store.addIncident(inc);
       all.push(inc);
       console.log(`[collect] 새 사건 ${inc.id}: ${inc.title}`);
-      // 신고는 응답을 기다리게 하지 않고 뒤에서 AI 분석을 시작한다
+      // 응답을 기다리게 하지 않고 뒤에서 AI 분석을 시작한다
+      // 신고: 문제 시점 찾기 → (끝나면) 코드 원인 분석·리포트 / 그 외: 바로 코드 원인 분석·리포트
       if (inc.kind === 'report') void analyzeReport(inc.id);
+      else void runFollowUps(inc.id);
     }
   }
 }
@@ -182,6 +184,8 @@ async function analyzeReport(id: string) {
     console.log(
       `[locate] ${id}: ${locate.status}${locate.chosenTs ? ` → 신고 ${Math.round((reportTs - anchorTs) / 1000)}초 전 "${locate.candidates?.[0]?.entryText}"` : ' (신고 시각 유지)'}`,
     );
+    // 기준점이 정해졌으니 그 시점 기준으로 코드 원인 분석·리포트를 만든다
+    void runFollowUps(id);
   } catch (e) {
     console.error(`[locate] ${id} 실패:`, (e as Error).message);
   } finally {
@@ -234,7 +238,16 @@ app.get('/br/incidents/:id', ah(async (req, res) => {
     store.runs(inc.id),
     store.report(inc.id),
   ]);
+  // 분석 결과가 없는 예전 사건: 처음 열 때 한 번 자동 실행 (신고형은 문제 시점 찾기가 끝난 뒤)
+  const locating = inc.locate?.status === 'pending' || analyzing.has(inc.id);
+  if (!locating && !codeAnalyzing.has(inc.id) && !reportGenerating.has(inc.id)) {
+    if (!inc.codeAnalysis) {
+      inc.codeAnalysis = { status: 'pending', at: Date.now() };
+      void runFollowUps(inc.id);
+    } else if (!report) void runReport(inc.id);
+  }
   res.json({
+    reportPending: reportGenerating.has(inc.id) || (locating && !report),
     incident: { ...inc, scenario: scenarioOf(inc) },
     session,
     plan,
@@ -298,6 +311,41 @@ async function runCodeAnalysis(id: string) {
   }
 }
 
+// ---------------- AI 리포트 ----------------
+const reportGenerating = new Set<string>();
+
+async function runReport(id: string) {
+  if (reportGenerating.has(id)) return;
+  reportGenerating.add(id);
+  try {
+    const inc = await store.incident(id);
+    if (!inc) return;
+    await store.setReport(id, await generateReport(inc, await planFor(inc), await store.runs(id)));
+    console.log(`[report] ${id}: 생성됨`);
+  } catch (e) {
+    console.error(`[report] ${id} 실패:`, (e as Error).message);
+  } finally {
+    reportGenerating.delete(id);
+  }
+}
+
+/** 기준점이 정해진 뒤 이어서 할 분석: 코드 원인 분석 → (그 결과를 반영해) AI 리포트 */
+async function runFollowUps(id: string) {
+  const inc = await store.incident(id);
+  if (!inc) return;
+  if (!codeAnalyzing.has(id)) {
+    inc.codeAnalysis = { status: 'pending', at: Date.now() };
+    await store.updateIncident(inc);
+  }
+  reportGenerating.add(id); // 코드 분석 동안에도 화면에 '리포트 생성 중'으로 보이게
+  try {
+    await runCodeAnalysis(id);
+  } finally {
+    reportGenerating.delete(id);
+  }
+  await runReport(id);
+}
+
 /** POST /br/incidents/:id/code-analysis → 코드 원인 분석 (다시) 실행 */
 app.post('/br/incidents/:id/code-analysis', ah(async (req, res) => {
   const inc = await store.incident(req.params.id);
@@ -311,7 +359,7 @@ app.post('/br/incidents/:id/code-analysis', ah(async (req, res) => {
   }
   inc.codeAnalysis = { status: 'pending', at: Date.now() };
   await store.updateIncident(inc);
-  void runCodeAnalysis(inc.id);
+  void runFollowUps(inc.id); // 코드 분석 후 리포트도 새로 만든다
   res.json(inc);
 }));
 
@@ -349,6 +397,8 @@ app.post('/br/incidents/:id/anchor', ah(async (req, res) => {
   inc.reportedAt = reportTs;
   inc.url = urlAt(events, inc.anchorTs) || inc.url;
   await store.updateIncident(inc);
+  // 기준점이 바뀌면 재현 절차가 달라지므로 분석도 새로 한다
+  void runFollowUps(inc.id);
   res.json(inc);
 }));
 
