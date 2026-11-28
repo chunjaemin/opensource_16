@@ -167,6 +167,20 @@ ol.candidates li.active { border-color: var(--accent); background: #f4f6ff; }
 .incident-run-button { min-height: 36px; font-weight: 600; }
 .incident-run-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .incident-run-error { margin-top: 8px; color: var(--red); overflow-wrap: anywhere; }
+.run-evidence-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.run-evidence-heading h3 { margin: 0; }
+.run-evidence-heading a, .run-history a { font-size: 13px; font-weight: 600; }
+.run-evidence-reason { margin: 6px 0 10px; color: var(--text-2); }
+.run-evidence-table { table-layout: fixed; }
+.run-evidence-table th, .run-evidence-table td, .run-evidence-reason, .run-step-failure, .run-observed { overflow-wrap: anywhere; }
+.run-evidence-table th[scope="row"] { font-weight: 500; }
+.run-observed { margin: 6px 0 0; padding-left: 20px; }
+.run-step-failure { margin: 12px 0 0; }
+.run-history { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
+.run-history summary { cursor: pointer; font-weight: 600; }
+.run-history ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.run-history li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 8px 0; }
+.run-history li + li { border-top: 1px solid var(--line-soft); }
 .head h2 { margin: 8px 0 6px; font-size: 22px; line-height: 1.35; }
 .meta { display: flex; flex-wrap: wrap; align-items: center; color: var(--muted); font-size: 13px; }
 .meta > span + span::before { content: '·'; margin: 0 8px; color: #c3c7cf; }
@@ -188,7 +202,7 @@ p.lead.muted { margin-top: 14px; color: var(--muted); }
 .replay-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .legend { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-2); }
 .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin: 0 2px 0 8px; }
-@media (max-width: 1100px) { .doc-layout { grid-template-columns: 1fr; } .doc-side .sticky { position: static; } }
+@media (max-width: 1100px) { .doc-layout { grid-template-columns: minmax(0, 1fr); } .doc-side .sticky { position: static; } }
 
 /* 섹션 제목 */
 .sec-title { display: flex; align-items: center; gap: 8px; font-size: 16px !important; }

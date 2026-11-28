@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom';
 import { api, fmtTime, KIND_LABEL, type IncidentDetailData } from '../api';
 import IncidentRunControls from '../components/IncidentRunControls';
+import IncidentRunEvidence from '../components/IncidentRunEvidence';
 import Player, { type PlayerHandle } from '../components/Player';
 
 const CONF_LABEL = { high: '높음', medium: '보통', low: '낮음' } as const;
@@ -50,8 +51,10 @@ function IncidentPage({ id }: { id: string }) {
 
   if (!data) return <div className={error ? 'panel error' : 'panel'}>{error || '불러오는 중…'}</div>;
   const { incident, plan } = data;
-  const savedRun = data.runs.at(-1);
-  const latestRun = completedRun && (!savedRun || completedRun.startedAt >= savedRun.startedAt) ? completedRun : savedRun;
+  const runs = completedRun && !data.runs.some((run) => run.id === completedRun.id)
+    ? [...data.runs, completedRun].sort((a, b) => a.startedAt - b.startedAt)
+    : data.runs;
+  const latestRun = runs.at(-1);
   const jump: Jump = (ts, play = false) => player.current?.gotoTs(ts, play);
 
   return (
@@ -72,6 +75,8 @@ function IncidentPage({ id }: { id: string }) {
           void reload();
         }} />}
       />
+
+      {latestRun && <IncidentRunEvidence latestRun={latestRun} runs={runs} originalSignals={plan.signals} />}
 
       <div className="doc-layout">
         <aside className="doc-side">
