@@ -5,6 +5,11 @@ import { api, casePath, fmtTime, KIND_LABEL, VERDICT_LABEL, type IncidentRow } f
 const PAGE_SIZE = 6;
 const KIND_OPTIONS = Object.entries(KIND_LABEL);
 const STATUS_OPTIONS = Object.entries(VERDICT_LABEL);
+const QUICK_STATUS = [
+  { value: '', label: '전체' },
+  { value: 'unrun', label: '미실행' },
+  { value: 'reproduced', label: '재현됨' },
+];
 
 export default function IncidentList() {
   const [params, setParams] = useSearchParams();
@@ -42,11 +47,20 @@ export default function IncidentList() {
 
   const data = rows ?? [];
   const term = query.trim().toLowerCase();
-  const filtered = data.filter((row) =>
+  const matching = data.filter((row) =>
     (!kind || row.kind === kind) &&
-    (!status || (row.lastRun?.verdict ?? 'unrun') === status) &&
     (!term || [row.id, row.title, row.url, row.userId, row.scenario].some((value) => value?.toLowerCase().includes(term))),
-  ).sort((a, b) => olderFirst ? a.anchorTs - b.anchorTs : b.anchorTs - a.anchorTs);
+  );
+  const filtered = matching.filter((row) => !status || (row.lastRun?.verdict ?? 'unrun') === status)
+    .sort((a, b) => olderFirst ? a.anchorTs - b.anchorTs : b.anchorTs - a.anchorTs);
+  const activeFilters = [
+    { key: 'q', label: query ? `검색: ${query}` : '' },
+    { key: 'kind', label: KIND_OPTIONS.find(([value]) => value === kind)?.[1] ?? kind },
+    { key: 'status', label: status === 'unrun' ? '미실행' : VERDICT_LABEL[status] ?? status },
+  ].filter(({ label }) => label);
+  const resetFilters = () => {
+    setParams(olderFirst ? { order: 'oldest' } : {});
+  };
   const lastPage = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageNumber = Number.parseInt(params.get('page') ?? '', 10) || 1;
   const page = Math.max(1, Math.min(lastPage, pageNumber));
@@ -59,10 +73,18 @@ export default function IncidentList() {
       <header className="page-heading">
         <h1 id="incident-list-title">사건 목록</h1>
         <div className="list-overview">
-          {rows && <p>전체 {data.length}건 · 재현됨 {data.filter((row) => row.lastRun?.verdict === 'reproduced').length}건 · 미실행 {data.filter((row) => !row.lastRun).length}건</p>}
+          <p>수집된 사건을 찾고 최근 재현 상태를 확인합니다.</p>
           <span className="live-indicator">3초마다 자동 갱신</span>
         </div>
       </header>
+      <div className="incident-quick-filters" role="group" aria-label="빠른 재현 상태 필터">
+        {QUICK_STATUS.map(({ value, label }) => (
+          <button type="button" key={value} aria-pressed={value === status} onClick={() => update('status', value)}>
+            {label}
+            {rows && <span>{value ? matching.filter((row) => (row.lastRun?.verdict ?? 'unrun') === value).length : matching.length}</span>}
+          </button>
+        ))}
+      </div>
       <div className="incident-filters">
         <label className="incident-search">
           <span className="sr-only">사건 검색</span>
@@ -82,10 +104,30 @@ export default function IncidentList() {
           <option value="">최근 발생순</option><option value="oldest">오래된 순</option>
         </select>
       </div>
+      {rows && (
+        <div className="incident-filter-summary">
+          <strong role="status">검색 결과 {filtered.length}건</strong>
+          {!!activeFilters.length && (
+            <div className="filter-chips" role="group" aria-label="적용한 검색 조건">
+              {activeFilters.map(({ key, label }) => (
+                <button type="button" key={key} className="filter-chip" aria-label={`${label} 조건 해제`} onClick={() => update(key, '')}>
+                  <span>{label}</span><span aria-hidden="true">×</span>
+                </button>
+              ))}
+              <button type="button" className="text-button" onClick={resetFilters}>조건 초기화</button>
+            </div>
+          )}
+        </div>
+      )}
       {error && <p className="callout warn" role="alert">사건을 갱신하지 못했습니다. {error}</p>}
       {!rows && !error && <p className="empty" role="status">사건을 불러오는 중…</p>}
       {rows && !data.length && <p className="empty">수집된 사건이 없습니다. <a href="http://localhost:5180">DemoShop</a>에서 문제를 신고해 보세요.</p>}
-      {!!data.length && !filtered.length && <p className="empty" role="status">검색 조건에 맞는 사건이 없습니다.</p>}
+      {!!data.length && !filtered.length && (
+        <div className="empty incident-no-results">
+          <p>검색 조건에 맞는 사건이 없습니다.</p>
+          <button type="button" onClick={resetFilters}>전체 사건 보기</button>
+        </div>
+      )}
       {!!pageRows.length && (
         <>
           <table className="table incident-table">
