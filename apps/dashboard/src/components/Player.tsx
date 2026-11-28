@@ -5,7 +5,7 @@ import 'rrweb-player/dist/style.css';
 
 export interface PlayerHandle {
   /** 절대 시각(ms)으로 이동 */
-  gotoTs: (ts: number, play?: boolean) => void;
+  gotoTs: (ts: number, play?: boolean) => boolean;
 }
 
 type RRPlayer = rrwebPlayer & { $set?: (p: Record<string, unknown>) => void; $destroy?: () => void };
@@ -14,12 +14,21 @@ type RRPlayer = rrwebPlayer & { $set?: (p: Record<string, unknown>) => void; $de
 const ASPECT = 0.6;
 
 /** rrweb-player 래퍼: 오류·신고·행동 커스텀 이벤트를 타임라인에 색으로 표시 */
-const Player = forwardRef<PlayerHandle, { events: RREvent[]; width?: number; height?: number; initialTs?: number }>(
-  function Player({ events, width, height, initialTs }, ref) {
+const Player = forwardRef<PlayerHandle, {
+  events: RREvent[];
+  width?: number;
+  height?: number;
+  initialTs?: number;
+  onTimeChange?: (timestamp: number) => void;
+  onReady?: () => void;
+}>(
+  function Player({ events, width, height, initialTs, onTimeChange, onReady }, ref) {
     const wrap = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLDivElement>(null);
     const player = useRef<RRPlayer | null>(null);
     const [autoW, setAutoW] = useState(0);
+    const callbacks = useRef({ onTimeChange, onReady });
+    useEffect(() => { callbacks.current = { onTimeChange, onReady }; }, [onTimeChange, onReady]);
 
     const w = width ?? autoW;
     const h = height ?? Math.round(w * ASPECT);
@@ -28,8 +37,11 @@ const Player = forwardRef<PlayerHandle, { events: RREvent[]; width?: number; hei
 
     useImperativeHandle(ref, () => ({
       gotoTs(ts, play = false) {
-        if (!player.current || !events.length) return;
-        player.current.goto(Math.max(0, ts - events[0].timestamp), play);
+        if (!player.current || !events.length) return false;
+        const position = Math.min(events.at(-1)!.timestamp, Math.max(events[0].timestamp, ts));
+        player.current.goto(position - events[0].timestamp, play);
+        callbacks.current.onTimeChange?.(position);
+        return true;
       },
     }));
 
@@ -58,7 +70,16 @@ const Player = forwardRef<PlayerHandle, { events: RREvent[]; width?: number; hei
         } as any,
       }) as RRPlayer;
       player.current = p;
-      if (initialTs) p.goto(Math.max(0, initialTs - events[0].timestamp), false);
+      const start = events[0].timestamp;
+      const end = events.at(-1)!.timestamp;
+      const initial = Math.min(end, Math.max(start, initialTs ?? start));
+      p.addEventListener('ui-update-current-time', (detail) => {
+        const time = (detail as { payload?: unknown } | null)?.payload;
+        if (typeof time === 'number' && Number.isFinite(time)) callbacks.current.onTimeChange?.(start + time);
+      });
+      if (initial > start) p.goto(initial - start, false);
+      callbacks.current.onTimeChange?.(initial);
+      callbacks.current.onReady?.();
       return () => {
         p.$destroy?.(); // Svelte 컴포넌트 정리
         player.current = null;

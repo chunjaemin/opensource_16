@@ -1,10 +1,10 @@
-import { signalLabel, type RREvent, type RunResult } from '@br/core';
+import { signalLabel, type RunResult } from '@br/core';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, casePath, fmtTime, KIND_LABEL, type IncidentDetailData } from '../api';
+import IncidentPlayback, { type IncidentPlaybackHandle } from '../components/IncidentPlayback';
 import IncidentRunControls from '../components/IncidentRunControls';
 import IncidentRunEvidence from '../components/IncidentRunEvidence';
-import Player, { type PlayerHandle } from '../components/Player';
 
 const CONF_LABEL = { high: '높음', medium: '보통', low: '낮음' } as const;
 const SIDE_LABEL = { frontend: '화면 코드', backend: '서버 코드', both: '화면·서버 둘 다', unknown: '불명' } as const;
@@ -26,11 +26,9 @@ function IncidentPage({ id }: { id: string }) {
   const { state } = useLocation();
   const returnTo = typeof state?.returnTo === 'string' && state.returnTo.startsWith('/?') ? state.returnTo : '/';
   const [data, setData] = useState<IncidentDetailData | null>(null);
-  const [events, setEvents] = useState<RREvent[]>([]);
   const [error, setError] = useState('');
-  const [videoError, setVideoError] = useState('');
   const [completedRun, setCompletedRun] = useState<RunResult | null>(null);
-  const player = useRef<PlayerHandle>(null);
+  const playback = useRef<IncidentPlaybackHandle>(null);
 
   const reload = useCallback(() => api.incident(id).then((next) => {
     setData(next);
@@ -48,21 +46,13 @@ function IncidentPage({ id }: { id: string }) {
     const t = setInterval(reload, 2000);
     return () => clearInterval(t);
   }, [pending, reload]);
-  const sessionId = data?.incident.sessionId;
-  const loadVideo = useCallback(() => {
-    if (!sessionId) return;
-    setVideoError('');
-    api.events(sessionId).then(setEvents, (cause) => setVideoError(String(cause)));
-  }, [sessionId]);
-  useEffect(loadVideo, [loadVideo]);
-
   if (!data) return <div className="empty" role={error ? 'alert' : 'status'}>{error || '사건을 불러오는 중…'} {error && <button onClick={reload}>다시 시도</button>}</div>;
   const { incident, plan } = data;
   const runs = completedRun && !data.runs.some((run) => run.id === completedRun.id)
     ? [...data.runs, completedRun].sort((a, b) => a.startedAt - b.startedAt)
     : data.runs;
   const latestRun = runs.at(-1);
-  const jump: Jump = (ts, play = false) => player.current?.gotoTs(ts, play);
+  const jump: Jump = (ts, play) => playback.current?.jumpToOriginal(ts, play);
 
   return (
     <div className="detail-page">
@@ -86,33 +76,19 @@ function IncidentPage({ id }: { id: string }) {
 
       <div className="doc-layout">
         <div className="doc-side">
-          <section className="panel replay-panel">
-            <div className="panel-heading">
-              <h3>원본 세션 리플레이</h3>
-              <Link to={`/sessions/${incident.sessionId}`} state={{ incidentId: id }}>전체 세션 보기</Link>
-            </div>
-            {videoError ? <p className="callout warn" role="alert">원본 세션을 불러오지 못했습니다. <button onClick={loadVideo}>다시 시도</button></p>
-              : <Player ref={player} events={events} initialTs={incident.anchorTs - 5000} />}
-            <div className="replay-bar">
-              <button className="ghost" onClick={() => jump(plan.windowStart, true)}>↺ 20초 전부터</button>
-              <button className="ghost" onClick={() => jump(incident.anchorTs - 3000, true)}>▶ 문제 직전부터</button>
-              <span className="spacer" />
-              <span className="legend">
-                <i style={{ background: '#e5484d' }} />오류
-                <i style={{ background: '#f5a524' }} />신고
-                <i style={{ background: '#3e63dd' }} />행동
-                <i style={{ background: '#30a46c' }} />이동
-              </span>
-            </div>
-          </section>
+          <IncidentPlayback ref={playback} incidentId={id} returnTo={returnTo}
+            originalId={incident.sessionId} originalLabel={incident.kind === 'report' ? '신고 당시' : '발생 당시'}
+            replayId={latestRun?.replaySessionId} initialView={state?.playback === 'replay' ? 'replay' : 'original'}
+            anchorTs={incident.anchorTs} windowStart={plan.windowStart} />
           <WhatSeen data={data} onJump={jump} />
         </div>
 
         <div className="doc-main">
-          {latestRun ? <IncidentRunEvidence incidentId={id} latestRun={latestRun} runs={runs} originalSignals={plan.signals} /> : (
+          {latestRun ? <IncidentRunEvidence incidentId={id} returnTo={returnTo} latestRun={latestRun} runs={runs}
+            originalSignals={plan.signals} onShowReplay={() => playback.current?.showReplay()} /> : (
             <section className="panel run-evidence">
               <h3>재현 결과</h3>
-              <p className="empty">아직 재현 결과가 없습니다.</p>
+              <p className="empty">아직 재현 결과가 없습니다. ‘재현 실행’을 누르면 원본 기록과 결과를 비교합니다.</p>
             </section>
           )}
           <WhatHappened data={data} onJump={jump} onDone={reload} />
