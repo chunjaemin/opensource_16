@@ -64,7 +64,12 @@ async function main() {
 
   const stats = await requestJson<ScenarioStats[]>('/br/stats');
   const pct = (a: number, b: number) => (b ? `${a}/${b} (${Math.round((a / b) * 100)}%)` : '-');
-  const header = ['시나리오', '사건', '테스트 생성률', '이벤트→단계', '선택자 일치율', ...modes.map((m) => `재현률(${m})`), '자동 재현 시간(초)', '수동 재현 시간(초)'];
+  const header = [
+    '시나리오', '사건', '테스트 생성률', '이벤트→단계', '선택자 일치율',
+    ...modes.map((m) => `재현률(${m})`),
+    ...modes.map((m) => `자동 재현 시간(${m}, 초)`),
+    '수동 재현 시간(초)',
+  ];
   const rows = stats.map((r) => [
     r.scenario,
     r.incidents,
@@ -72,7 +77,7 @@ async function main() {
     `${r.avgRawEvents}→${r.avgSteps}`,
     r.selectorAgreement === null ? '-' : `${r.selectorAgreement}%`,
     ...modes.map((m) => pct(r.byMode[m].reproduced, r.byMode[m].runs)),
-    r.byMode.timed?.avgSec ?? '-',
+    ...modes.map((m) => r.byMode[m].avgSec ?? '-'),
     r.manualAvgSec ?? '(미입력)',
   ]);
   const md = [
@@ -84,6 +89,7 @@ async function main() {
     '',
     '- 테스트 생성률: 클릭/입력 단계가 1개 이상 추출된 사건 비율',
     '- 재현률: 모드별 최근 실행 결과 중 "재현 성공" 비율',
+    '- 자동 재현 시간: 사건별 최근 실행 시간의 모드별 평균',
     '- 수동 재현 시간: 대시보드 사건 상세 화면에서 직접 입력',
   ].join('\n');
   fs.writeFileSync('eval-results.md', md);
