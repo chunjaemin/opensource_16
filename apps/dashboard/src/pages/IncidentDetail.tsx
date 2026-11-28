@@ -1,7 +1,7 @@
 import { signalLabel, type RREvent } from '@br/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, CLASSIFICATION_LABEL, fmtTime, KIND_LABEL, type IncidentDetailData } from '../api';
+import { api, fmtTime, KIND_LABEL, type IncidentDetailData } from '../api';
 import Player, { type PlayerHandle } from '../components/Player';
 
 const CONF_LABEL = { high: '높음', medium: '보통', low: '낮음' } as const;
@@ -12,7 +12,7 @@ type Jump = (ts: number, play?: boolean) => void;
 
 /**
  * 버그 리포트 상세: 왼쪽에 리플레이를 고정하고, 오른쪽에 개발자가 궁금한 순서대로 읽는 문서
- *   요약 → ① 무슨 일이 있었나 → ② 화면에서 보인 것 → ③ 원인 → ④ 수정 제안
+ *   AI 진단 요약 → ① 재현 경로 → ② 증상 → ③ 원인 분석 → ④ 해결 방법
  * AI 결과(문제 시점·리포트·코드 원인 분석)는 서버가 자동으로 만들어 두고, 각 단락에 나눠 보여 준다.
  */
 export default function IncidentDetail() {
@@ -46,21 +46,29 @@ export default function IncidentDetail() {
 
   return (
     <div className="detail-page">
+      <nav className="page-bar">
+        <Link to="/" className="back-btn">
+          <ChevronLeft />
+          사건 목록
+        </Link>
+      </nav>
+
       <SummaryPanel data={data} pending={pending} onDone={reload} />
 
       <div className="doc-layout">
         <aside className="doc-side">
           <section className="panel sticky">
+            <h3>세션 리플레이</h3>
             <Player ref={player} events={events} initialTs={incident.anchorTs - 5000} />
-            <div className="row gap">
-              <button onClick={() => jump(plan.windowStart, true)}>20초 전부터</button>
-              <button onClick={() => jump(incident.anchorTs - 3000, true)}>문제 직전부터</button>
+            <div className="replay-bar">
+              <button className="ghost" onClick={() => jump(plan.windowStart, true)}>↺ 20초 전부터</button>
+              <button className="ghost" onClick={() => jump(incident.anchorTs - 3000, true)}>▶ 문제 직전부터</button>
               <span className="spacer" />
-              <span className="legend small">
-                <span style={{ color: '#e5484d' }}>■ 오류</span>
-                <span style={{ color: '#f5a524' }}>■ 신고</span>
-                <span style={{ color: '#3e63dd' }}>■ 행동</span>
-                <span style={{ color: '#30a46c' }}>■ 이동</span>
+              <span className="legend">
+                <i style={{ background: '#e5484d' }} />오류
+                <i style={{ background: '#f5a524' }} />신고
+                <i style={{ background: '#3e63dd' }} />행동
+                <i style={{ background: '#30a46c' }} />이동
               </span>
             </div>
           </section>
@@ -79,13 +87,46 @@ export default function IncidentDetail() {
   );
 }
 
-/** 맨 위: 제목 + AI 판단 한눈에 (분류·원인 위치·요약) */
+function ChevronLeft() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M15 18l-6-6 6-6" />
+    </svg>
+  );
+}
+
+function SparkleIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <path d="M12 2l1.8 5.4L19 9l-5.2 1.6L12 16l-1.8-5.4L5 9l5.2-1.6L12 2zm6.5 11l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9.9-2.6z" />
+    </svg>
+  );
+}
+
+/** 섹션 제목: 번호 + 제목 + 보조 설명 */
+function SectionTitle({ n, title, sub }: { n: number; title: string; sub: string }) {
+  return (
+    <h3 className="sec-title">
+      <span className="num">{n}</span>
+      {title}
+      <span className="h-sub">{sub}</span>
+    </h3>
+  );
+}
+
+/** 맨 위: 제목 + AI 진단 요약 */
 function SummaryPanel({ data, pending, onDone }: { data: IncidentDetailData; pending: boolean; onDone: () => void }) {
   const { incident, report: rep } = data;
   const loc = incident.locate;
-  const ca = incident.codeAnalysis;
-  const rc = ca?.status === 'done' ? ca.rootCause : null;
   const userId = data.session?.userId ?? incident.userId;
+  // 배지와 겹치는 "사용자 신고: " 접두어는 제목에서 뺀다
+  const title = incident.title.replace(/^(사용자 신고|고객 문의):\s*/, '');
+  let path = incident.url;
+  try {
+    path = new URL(incident.url).pathname;
+  } catch {
+    /* 상대 경로 그대로 */
+  }
   const [busy, setBusy] = useState(false);
 
   const rerun = async () => {
@@ -104,32 +145,32 @@ function SummaryPanel({ data, pending, onDone }: { data: IncidentDetailData; pen
 
   return (
     <div className="panel head">
-      <div className="row">
-        <Link to="/" className="muted small">← 사건 목록</Link>
-        <span className="spacer" />
-        <button className="small" disabled={busy || pending} onClick={rerun}>
-          {pending ? 'AI 분석 중…' : 'AI 다시 분석'}
+      <div className="head-top">
+        <div className="head-text">
+          <span className={`badge ${incident.kind}`}>{KIND_LABEL[incident.kind]}</span>
+          <h2>{title}</h2>
+          <div className="meta">
+            <span>{fmtTime(incident.anchorTs)}</span>
+            <span title={incident.url}>{path}</span>
+            <span>{userId ? <Link to={`/users?q=${encodeURIComponent(userId)}`}>{userId}</Link> : '비로그인'}</span>
+            <span>
+              <Link to={`/sessions/${incident.sessionId}`}>세션 전체 보기 ›</Link>
+            </span>
+          </div>
+        </div>
+        <button className={`ai-btn${pending ? ' busy' : ''}`} disabled={busy || pending} onClick={rerun}>
+          {pending ? <span className="spinner" /> : <SparkleIcon />}
+          {pending ? 'AI 분석 중' : 'AI 다시 분석'}
         </button>
       </div>
-      <h2>
-        <span className={`badge ${incident.kind}`}>{KIND_LABEL[incident.kind]}</span> {incident.title}
-      </h2>
-      <div className="muted small">
-        {fmtTime(incident.anchorTs)} · {incident.url} ·{' '}
-        {userId ? <Link to={`/users?q=${encodeURIComponent(userId)}`}>{userId}</Link> : '비로그인'} ·{' '}
-        <Link to={`/sessions/${incident.sessionId}`}>세션 전체 보기</Link>
-      </div>
-
-      <div className="chips">
-        {loc?.status === 'done' && loc.classification && <span className={`chip cls ${loc.classification}`}>{CLASSIFICATION_LABEL[loc.classification]}</span>}
-        {rc && (
-          <span className="chip">
-            원인 <code>{shortFile(rc.file)}:{rc.line}</code> <span className={`conf ${rc.confidence}`}>{CONF_LABEL[rc.confidence]}</span>
-          </span>
-        )}
-        {rc && <span className="chip">{SIDE_LABEL[rc.side]}</span>}
-      </div>
-      {summary ? <p className="lead">{summary}</p> : pending && <p className="lead muted">AI가 기록과 코드를 분석하고 있습니다…</p>}
+      {summary ? (
+        <div className="lead-box">
+          <div className="eyebrow">AI 진단 요약</div>
+          <p className="lead">{summary}</p>
+        </div>
+      ) : (
+        pending && <p className="lead muted">AI가 기록과 코드를 분석하고 있습니다…</p>
+      )}
       {rep?.fallback && <div className="callout warn small">AI 없이 규칙 기반으로 요약했습니다: {rep.fallbackReason}</div>}
     </div>
   );
@@ -157,7 +198,7 @@ function WhatHappened({ data, onJump, onDone }: { data: IncidentDetailData; onJu
 
   return (
     <section className="panel">
-      <h3>① 무슨 일이 있었나</h3>
+      <SectionTitle n={1} title="재현 경로" sub="사용자가 한 행동 순서" />
       {loc?.status === 'pending' && <p className="muted small">AI가 신고와 맞는 순간을 찾고 있습니다…</p>}
       {loc?.status === 'failed' && <div className="callout warn small">문제 시점 분석 실패: {loc.error}</div>}
       {loc?.fallback && <div className="callout warn small">AI 없이 규칙으로 찾은 지점입니다: {loc.fallbackReason}</div>}
@@ -169,7 +210,7 @@ function WhatHappened({ data, onJump, onDone }: { data: IncidentDetailData; onJu
           </li>
         ))}
         <li className="anchor" onClick={() => onJump(incident.anchorTs - 1000)}>
-          💥 {anchorLabel}
+          <span className="anchor-tag">문제 발생</span> {anchorLabel}
           {chosen && (
             <>
               {' '}
@@ -233,7 +274,8 @@ function WhatSeen({ data, onJump }: { data: IncidentDetailData; onJump: Jump }) 
 
   return (
     <section className="panel">
-      <h3>② 화면에서 보인 것</h3>
+      <SectionTitle n={2} title="증상" sub="사용자 화면에 나타난 문제" />
+      {rep?.symptom && <SymptomCard s={rep.symptom} />}
       {incident.reportText && (
         <div className="callout">
           <b>{incident.kind === 'inquiry' ? '고객 문의' : '사용자 신고'}:</b> “{incident.reportText}”
@@ -281,6 +323,61 @@ function WhatSeen({ data, onJump }: { data: IncidentDetailData; onJump: Jump }) 
   );
 }
 
+/** 증상: 기대 vs 실제 → 세부 증상 → 발생 조건 */
+function SymptomCard({ s }: { s: NonNullable<NonNullable<IncidentDetailData['report']>['symptom']> }) {
+  return (
+    <div className="symptom">
+      <div className="eyebrow">AI 증상 정리</div>
+      <div className="sym-title">{s.title}</div>
+      {(s.expected || s.actual) && (
+        <div className="vs">
+          <div className="vs-box expected">
+            <span className="vs-label">기대</span>
+            {s.expected || '—'}
+          </div>
+          <span className="vs-arrow">→</span>
+          <div className="vs-box actual">
+            <span className="vs-label">실제</span>
+            {s.actual || '—'}
+          </div>
+        </div>
+      )}
+      {s.details.length > 0 && (
+        <ul className="sym-list">
+          {s.details.map((d, i) => (
+            <li key={i}>{d}</li>
+          ))}
+        </ul>
+      )}
+      {s.conditions.length > 0 && (
+        <div className="conds">
+          <span className="vs-label">발생 조건</span>
+          {s.conditions.map((c, i) => (
+            <span key={i} className="chip">{c}</span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 원인 흐름: 입력 → … → 화면 증상, 단계마다 문장·코드 위치·계산 */
+function CauseChain({ chain }: { chain: { what: string; where: string; calc: string }[] }) {
+  return (
+    <ol className="chain">
+      {chain.map((c, i) => (
+        <li key={i}>
+          <div className="chain-what">
+            {c.what}
+            {c.where && <code className="chain-where">{c.where}</code>}
+          </div>
+          {c.calc && <div className="chain-calc">{c.calc}</div>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** ③ 원인: 코드 원인 분석(자동) + AI 리포트의 원인 가설 */
 function Cause({ data }: { data: IncidentDetailData }) {
   const a = data.incident.codeAnalysis;
@@ -301,20 +398,27 @@ function Cause({ data }: { data: IncidentDetailData }) {
 
   return (
     <section className="panel">
-      <h3>③ 원인</h3>
+      <SectionTitle n={3} title="원인 분석" sub="문제를 만든 코드" />
       {a?.status === 'pending' && <p className="muted small">관련 코드를 모아 AI가 읽고 있습니다…</p>}
       {a?.status === 'failed' && <div className="callout warn small">{a.error}</div>}
 
       {rc ? (
         <div className="root-cause">
+          <div className="eyebrow">AI 원인 진단</div>
           <div className="rc-title">
             <span className={`conf ${rc.confidence}`}>{CONF_LABEL[rc.confidence]}</span> <b>{rc.title}</b>
           </div>
           <div className="small">
             <code>{rc.file}:{rc.line}</code> · {SIDE_LABEL[rc.side]}
           </div>
-          {rootSnippet && <CodeBlock code={rootSnippet.code} highlight={[rc.line]} />}
-          <p>{rc.explanation}</p>
+          <div className="eyebrow chain-label">문제 원인 설명 · 버그가 생기는 과정</div>
+          {rc.chain?.length ? <CauseChain chain={rc.chain} /> : rc.explanation && <p>{rc.explanation}</p>}
+          {rootSnippet && (
+            <details className="more">
+              <summary className="small muted">원인 코드 보기</summary>
+              <CodeBlock code={rootSnippet.code} highlight={[rc.line]} />
+            </details>
+          )}
         </div>
       ) : (
         a?.status === 'done' && <div className="callout small">수집된 코드만으로는 원인 위치를 특정하지 못했습니다.</div>
@@ -322,7 +426,7 @@ function Cause({ data }: { data: IncidentDetailData }) {
 
       {!!a?.evidence?.length && (
         <>
-          <h4>관찰 ↔ 코드</h4>
+          <h4>근거: 증상 ↔ 코드</h4>
           <ul className="small">
             {a.evidence.map((e, i) => (
               <li key={i}>
@@ -391,10 +495,9 @@ function Fix({ data }: { data: IncidentDetailData }) {
 
   return (
     <section className="panel">
-      <div className="row">
-        <h3>④ 수정 제안</h3>
-        <span className="spacer" />
-        <button onClick={() => api.exportSpec(data.incident.id, 'timed').then((r) => setMsg(`${r.file} 저장됨`), (e) => setMsg(String(e)))}>
+      <div className="sec-head">
+        <SectionTitle n={4} title="해결 방법" sub="수정 코드와 확인 방법" />
+        <button className="ghost" onClick={() => api.exportSpec(data.incident.id, 'timed').then((r) => setMsg(`${r.file} 저장됨`), (e) => setMsg(String(e)))}>
           회귀 테스트로 저장
         </button>
       </div>
@@ -407,6 +510,12 @@ function Fix({ data }: { data: IncidentDetailData }) {
             {fixes.length > 1 && <b>안 {i + 1}. </b>}
             <code>{f.file}</code> — {f.description}
           </div>
+          {(!!f.pros?.length || !!f.cons?.length) && (
+            <ul className="proscons small">
+              {f.pros?.map((p, k) => <li key={`p${k}`} className="pro">{p}</li>)}
+              {f.cons?.map((c, k) => <li key={`c${k}`} className="con">{c}</li>)}
+            </ul>
+          )}
           <DiffBlock diff={f.diff} />
         </div>
       ))}
@@ -419,7 +528,7 @@ function Fix({ data }: { data: IncidentDetailData }) {
 
       {assertion && (
         <>
-          <h4>고쳐졌는지 확인하는 법</h4>
+          <h4>수정 확인 방법</h4>
           <div className="assertion">{assertion}</div>
         </>
       )}

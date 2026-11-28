@@ -25,7 +25,16 @@ import {
 const MODEL = process.env.BR_AI_MODEL || 'claude-sonnet-5-5';
 
 const ReportSchema = z.object({
-  summary: z.string().describe('개발자를 위한 2~3문장 요약'),
+  summary: z.string().describe('무엇이 왜 잘못됐는지 한 문장 (60자 안팎)'),
+  symptom: z
+    .object({
+      title: z.string().describe('증상 한 줄. 예: "쿠폰 적용 후 결제 금액이 0원으로 표시됨"'),
+      expected: z.string().describe('원래 보여야 했던 값·동작 (짧게, 모르면 빈 문자열)'),
+      actual: z.string().describe('실제로 보인 값·동작 (짧게)'),
+      details: z.array(z.string()).describe('세부 증상. 항목마다 한 문장, 3~5개. 정상인 부분과 이상한 부분을 구분해 적는다'),
+      conditions: z.array(z.string()).describe('발생 조건. 짧은 구절로 1~4개. 예: "WELCOME10 쿠폰", "상품 상세 페이지"'),
+    })
+    .describe('사용자가 겪은 증상 (관찰된 사실만)'),
   observed: z
     .array(z.object({ fact: z.string(), evidence: z.string().describe('근거 위치. 예: "단계 3", "오류 신호 1", "실행 결과"') }))
     .describe('기록에서 직접 확인되는 사실만'),
@@ -44,6 +53,8 @@ const SYSTEM = `당신은 웹 서비스 버그를 분석하는 시니어 QA 엔�
 - 원인 추정은 반드시 hypotheses에만 넣고, 근거의 강도에 맞게 confidence를 정합니다.
 - 입력값 중 마스킹된 값은 추측하지 않습니다.
 - 신고형·문의형(오류 없는 UI 버그)이면 expectedState(신고 시점 화면)를 보고 무엇이 이상한지 추론하고, 올바른 기대값을 검증하는 assertion을 제안합니다.
+- 화면에서 문장을 항목별로 따로 보여 주므로 모든 칸은 짧고 독립적인 문장으로 씁니다. 한 칸에 여러 내용을 이어 붙이지 않습니다.
+- symptom에는 관찰된 사실만 씁니다. 원인 설명은 넣지 않습니다.
 - codeAnalysis가 있으면 코드를 직접 읽고 찾은 원인입니다. summary는 그 원인(무엇이 왜 잘못됐는지)을 중심으로 쓰고, hypotheses는 그와 모순되지 않게 보완적인 가능성만 넣습니다. 파일 경로·줄 번호는 화면에 따로 보이므로 summary에 쓰지 않습니다.`;
 
 function buildInput(incident: Incident, plan: ReproPlan, runs: RunResult[]) {
@@ -248,7 +259,15 @@ const CodeSchema = z.object({
       side: z.enum(['frontend', 'backend', 'both', 'unknown']).describe('원인이 화면 코드인지 서버 코드인지'),
       confidence: Conf,
       title: z.string().describe('원인 한 줄 요약'),
-      explanation: z.string().describe('관찰된 현상이 이 코드에서 어떻게 생기는지 단계별 설명 (2~5문장)'),
+      chain: z
+        .array(
+          z.object({
+            what: z.string().describe('이 단계에서 일어나는 일 한 문장'),
+            where: z.string().describe('코드 위치 "파일명:줄" (주어진 조각 안에서, 없으면 빈 문자열)'),
+            calc: z.string().describe('실제 값으로 보여 주는 계산·데이터 (예: "29000 × (1 − 10) = −261,000", 없으면 빈 문자열)'),
+          }),
+        )
+        .describe('입력부터 화면에 증상이 드러나기까지의 원인 흐름. 3~6단계, 순서대로'),
     })
     .nullable()
     .describe('주어진 코드로 원인을 특정할 수 없으면 null'),
@@ -260,7 +279,9 @@ const CodeSchema = z.object({
     .array(
       z.object({
         file: z.string(),
-        description: z.string().describe('무엇을 왜 바꾸는지'),
+        description: z.string().describe('무엇을 바꾸는지 한 문장'),
+        pros: z.array(z.string()).describe('장점. 짧은 구절로 1~3개'),
+        cons: z.array(z.string()).describe('단점·주의점. 짧은 구절로 0~3개'),
         diff: z.string().describe('unified diff 형식 (---/+++ 헤더, @@ 줄, -/+ 줄). 줄 번호 접두사("123| ")는 넣지 않는다'),
       }),
     )
@@ -274,8 +295,9 @@ const CODE_SYSTEM = `당신은 웹 서비스 버그의 원인 코드를 찾는 �
 규칙:
 - 한국어로 작성합니다.
 - rootCause와 otherSuspects의 file/line은 반드시 주어진 코드 조각에 실제로 있는 파일과 줄 번호입니다. 지어내지 않습니다.
-- 관찰된 현상(예: 화면에 0원 표시, SyntaxError 메시지)이 코드의 어느 줄에서 어떻게 생기는지 구체적으로 연결합니다. 실제 값으로 계산 과정을 보여 주면 좋습니다.
-- 화면과 서버가 서로 다른 형식을 가정해서 생긴 버그처럼 여러 곳에서 고칠 수 있으면 side를 both로 두고, 각 수정안의 장단점을 description에 적습니다.
+- 관찰된 현상(예: 화면에 0원 표시, SyntaxError 메시지)이 코드의 어느 줄에서 어떻게 생기는지 chain으로 단계별로 연결합니다. 단계마다 한 문장만 쓰고, 계산 과정은 calc에 실제 값으로 따로 적습니다.
+- 화면에서 각 칸을 따로 보여 주므로 문장을 길게 이어 쓰지 않습니다.
+- 화면과 서버가 서로 다른 형식을 가정해서 생긴 버그처럼 여러 곳에서 고칠 수 있으면 side를 both로 두고, 각 수정안의 장단점을 pros/cons에 적습니다.
 - 수정 제안은 최소한으로, 실제 코드에 그대로 적용할 수 있는 unified diff로 씁니다.
 - 주어진 코드만으로 확신할 수 없으면 confidence를 낮추고 caveats에 무엇을 더 봐야 하는지 적습니다.
 - 마스킹된 입력값(xxxx, ****)은 추측하지 않습니다. 단, 남아 있는 형태(예: '+' 문자)는 근거로 쓸 수 있습니다.`;
