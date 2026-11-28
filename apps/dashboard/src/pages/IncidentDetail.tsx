@@ -1,7 +1,8 @@
-import { signalLabel, type RREvent } from '@br/core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { signalLabel, type RREvent, type RunResult } from '@br/core';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, fmtTime, KIND_LABEL, type IncidentDetailData } from '../api';
+import IncidentRunControls from '../components/IncidentRunControls';
 import Player, { type PlayerHandle } from '../components/Player';
 
 const CONF_LABEL = { high: '높음', medium: '보통', low: '낮음' } as const;
@@ -17,12 +18,20 @@ type Jump = (ts: number, play?: boolean) => void;
  */
 export default function IncidentDetail() {
   const { id = '' } = useParams();
+  return <IncidentPage key={id} id={id} />;
+}
+
+function IncidentPage({ id }: { id: string }) {
   const [data, setData] = useState<IncidentDetailData | null>(null);
   const [events, setEvents] = useState<RREvent[]>([]);
   const [error, setError] = useState('');
+  const [completedRun, setCompletedRun] = useState<RunResult | null>(null);
   const player = useRef<PlayerHandle>(null);
 
-  const reload = useCallback(() => api.incident(id).then(setData).catch((e) => setError(String(e))), [id]);
+  const reload = useCallback(() => api.incident(id).then((next) => {
+    setData(next);
+    setError('');
+  }).catch((e) => setError(String(e))), [id]);
 
   useEffect(() => {
     reload();
@@ -39,9 +48,10 @@ export default function IncidentDetail() {
     if (data?.incident.sessionId) api.events(data.incident.sessionId).then(setEvents);
   }, [data?.incident.sessionId]);
 
-  if (error) return <div className="panel error">{error}</div>;
-  if (!data) return <div className="panel">불러오는 중…</div>;
+  if (!data) return <div className={error ? 'panel error' : 'panel'}>{error || '불러오는 중…'}</div>;
   const { incident, plan } = data;
+  const savedRun = data.runs.at(-1);
+  const latestRun = completedRun && (!savedRun || completedRun.startedAt >= savedRun.startedAt) ? completedRun : savedRun;
   const jump: Jump = (ts, play = false) => player.current?.gotoTs(ts, play);
 
   return (
@@ -53,7 +63,15 @@ export default function IncidentDetail() {
         </Link>
       </nav>
 
-      <SummaryPanel data={data} pending={pending} onDone={reload} />
+      <SummaryPanel
+        data={data}
+        pending={pending}
+        onDone={reload}
+        runControls={<IncidentRunControls incidentId={id} latestRun={latestRun} onComplete={(run) => {
+          setCompletedRun(run);
+          void reload();
+        }} />}
+      />
 
       <div className="doc-layout">
         <aside className="doc-side">
@@ -115,7 +133,12 @@ function SectionTitle({ n, title, sub }: { n: number; title: string; sub: string
 }
 
 /** 맨 위: 제목 + AI 진단 요약 */
-function SummaryPanel({ data, pending, onDone }: { data: IncidentDetailData; pending: boolean; onDone: () => void }) {
+function SummaryPanel({ data, pending, onDone, runControls }: {
+  data: IncidentDetailData;
+  pending: boolean;
+  onDone: () => void;
+  runControls: ReactNode;
+}) {
   const { incident, report: rep } = data;
   const loc = incident.locate;
   const userId = data.session?.userId ?? incident.userId;
@@ -158,11 +181,12 @@ function SummaryPanel({ data, pending, onDone }: { data: IncidentDetailData; pen
             </span>
           </div>
         </div>
-        <button className={`ai-btn${pending ? ' busy' : ''}`} disabled={busy || pending} onClick={rerun}>
-          {pending ? <span className="spinner" /> : <SparkleIcon />}
+        <button className="ghost" disabled={busy || pending} onClick={rerun}>
+          {!pending && <SparkleIcon />}
           {pending ? 'AI 분석 중' : 'AI 다시 분석'}
         </button>
       </div>
+      {runControls}
       {summary ? (
         <div className="lead-box">
           <div className="eyebrow">AI 진단 요약</div>
