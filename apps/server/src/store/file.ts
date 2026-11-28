@@ -80,7 +80,7 @@ export function createFileStore(dataDir: string): Store {
     },
 
     async incidents() {
-      return db.incidents;
+      return db.incidents.slice();
     },
     async incident(id) {
       return db.incidents.find((i) => i.id === id);
