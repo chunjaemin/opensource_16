@@ -31,6 +31,16 @@ export function createFileStore(dataDir: string): Store {
     saveTimer = setTimeout(() => fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 1)), 200);
   }
 
+  // 이전 버전은 동일 ID를 두 번 저장했다. 조회와 수정에 쓰던 첫 레코드를 보존한다.
+  const uniqueIncidents = new Map<string, Incident>();
+  for (const incident of db.incidents) {
+    if (!uniqueIncidents.has(incident.id)) uniqueIncidents.set(incident.id, incident);
+  }
+  if (uniqueIncidents.size !== db.incidents.length) {
+    db.incidents = [...uniqueIncidents.values()];
+    save();
+  }
+
   return {
     kind: 'file',
 
