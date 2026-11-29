@@ -23,6 +23,11 @@ interface Product {
   description?: string;
 }
 
+interface CartItem {
+  productId: number;
+  qty: number;
+}
+
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 const PRODUCT_PHOTOS: Readonly<Record<number, string>> = {
   1: 'basic-shirt',
@@ -49,6 +54,17 @@ export default function App() {
   useEffect(() => {
     identifyUser(user?.userId ?? null);
   }, [user]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/cart')
+      .then((r) => { if (!r.ok) throw new Error('cart'); return r.json(); })
+      .then((items: CartItem[]) => {
+        if (active) setCartCount(items.reduce((sum, item) => sum + item.qty, 0));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const login = (u: LoginUser) => {
     localStorage.setItem(USER_STORAGE, JSON.stringify(u));
@@ -80,7 +96,7 @@ export default function App() {
             ) : (
               <Link className="linklike" to="/login">로그인</Link>
             )}
-            <span className="cart" data-testid="cart-count">장바구니 {cartCount}</span>
+            <Link to="/cart" className="cart" data-testid="cart-count">장바구니 {cartCount}</Link>
           </div>
         </div>
       </header>
@@ -89,6 +105,7 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/search" element={<Search />} />
           <Route path="/login" element={<Login onLogin={login} />} />
+          <Route path="/cart" element={<CartPage onChanged={setCartCount} />} />
           <Route path="/products/:id" element={<ProductPage onAdded={setCartCount} />} />
         </Routes>
       </main>
@@ -286,5 +303,101 @@ function ProductPage({ onAdded }: { onAdded: (n: number) => void }) {
         </section>
       </div>
     </>
+  );
+}
+
+/** 장바구니 관리 — 정상 동작을 기준으로 이후 버그 시나리오를 추가한다. */
+function CartPage({ onChanged }: { onChanged: (n: number) => void }) {
+  const [items, setItems] = useState<CartItem[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const read = async (url: string) => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('조회 실패');
+      return response.json();
+    };
+    Promise.all([read('/api/cart'), read('/api/products')])
+      .then(([cart, catalog]: [CartItem[], Product[]]) => {
+        if (!active) return;
+        setItems(cart);
+        setProducts(catalog);
+        onChanged(cart.reduce((sum, item) => sum + item.qty, 0));
+      })
+      .catch(() => { if (active) setError('장바구니를 불러오지 못했습니다.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [onChanged]);
+
+  const updateQuantity = async (productId: number, qty: number) => {
+    if (busy || qty < 0) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(`/api/cart/${productId}`, {
+        method: qty === 0 ? 'DELETE' : 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        ...(qty === 0 ? {} : { body: JSON.stringify({ qty }) }),
+      });
+      if (!response.ok) throw new Error('변경 실패');
+      const cart: CartItem[] = await response.json();
+      setItems(cart);
+      onChanged(cart.reduce((sum, item) => sum + item.qty, 0));
+    } catch {
+      setError('장바구니를 변경하지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const count = items.reduce((sum, item) => sum + item.qty, 0);
+  const total = items.reduce((sum, item) =>
+    sum + (products.find((product) => product.id === item.productId)?.price ?? 0) * item.qty, 0);
+
+  return (
+    <section className="cart-page">
+      <div className="shop-heading">
+        <h1>장바구니</h1>
+        <Link className="linklike" to="/">쇼핑 계속하기</Link>
+      </div>
+      {error && <p className="shop-error" role="alert">{error}</p>}
+      {loading ? <p role="status">불러오는 중…</p> : (
+        <>
+          {!error && items.length === 0 && <div className="shop-empty">장바구니가 비어 있습니다.</div>}
+          <div className="cart-layout">
+            <div className="cart-items">
+              {items.map((item) => {
+                const product = products.find((p) => p.id === item.productId);
+                return (
+                  <article className="cart-item" key={item.productId} data-testid={`cart-item-${item.productId}`}>
+                    <ProductPhoto product={product} />
+                    <div>
+                      <Link className="name" to={`/products/${item.productId}`}>{product?.name ?? `상품 ${item.productId}`}</Link>
+                      <div className="price">{product ? won(product.price) : '-'}</div>
+                      <div className="cart-controls">
+                        <button type="button" aria-label="수량 감소" disabled={busy || item.qty <= 1} onClick={() => updateQuantity(item.productId, item.qty - 1)}>−</button>
+                        <span data-testid={`cart-qty-${item.productId}`}>{item.qty}</span>
+                        <button type="button" aria-label="수량 증가" disabled={busy} onClick={() => updateQuantity(item.productId, item.qty + 1)}>+</button>
+                        <button type="button" className="linklike" disabled={busy} onClick={() => updateQuantity(item.productId, 0)}>삭제</button>
+                      </div>
+                    </div>
+                    <strong>{product ? won(product.price * item.qty) : '-'}</strong>
+                  </article>
+                );
+              })}
+            </div>
+            <aside className="cart-summary">
+              <h2>주문 요약</h2>
+              <div className="price-line">전체 상품 수량 <strong data-testid="cart-total-qty">{count}개</strong></div>
+              <div className="price-line strong">총 상품 금액 <span data-testid="cart-total-price">{won(total)}</span></div>
+            </aside>
+          </div>
+        </>
+      )}
+    </section>
   );
 }

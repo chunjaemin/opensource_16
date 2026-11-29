@@ -72,6 +72,30 @@ demoApi.post('/cart', (req, res) => {
   res.json(cart);
 });
 
+// 장바구니의 특정 상품 수량 변경
+demoApi.patch('/cart/:productId', (req, res) => {
+  const productId = Number(req.params.productId);
+  const qty = req.body?.qty;
+  const item = cart.find((c) => c.productId === productId);
+  if (!item) {
+    res.status(404).json({ error: '상품을 찾을 수 없습니다.' });
+    return;
+  }
+  if (!Number.isSafeInteger(qty) || qty < 1) {
+    res.status(400).json({ error: '수량은 1 이상의 정수여야 합니다.' });
+    return;
+  }
+  item.qty = qty;
+  res.json(cart);
+});
+
+// 장바구니에서 상품 삭제
+demoApi.delete('/cart/:productId', (req, res) => {
+  const productId = Number(req.params.productId);
+  cart = cart.filter((c) => c.productId !== productId);
+  res.json(cart);
+});
+
 demoApi.post('/coupon', (req, res) => {
   const code = String(req.body?.code ?? '').trim().toUpperCase();
   if (code === 'WELCOME10') {
