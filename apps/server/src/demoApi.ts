@@ -59,7 +59,12 @@ demoApi.get('/products/:id', (req, res) => {
 
 demoApi.get('/search', (req, res) => {
   const q = String(req.query.q ?? '').toLowerCase();
-  res.json(products.filter((p) => p.name.toLowerCase().includes(q)));
+  const results = products.filter((p) => p.name.toLowerCase().includes(q));
+  // [버그 6] 이전 검색 응답이 늦게 도착하는 상황을 재현한다.
+  // '데님' 검색 직후 '니트'를 검색하면 두 응답의 순서가 뒤집힌다.
+  const delay = q === '데님' ? 2500 : q === '니트' ? 100 : 0;
+  if (delay > 0) setTimeout(() => res.json(results), delay);
+  else res.json(results);
 });
 
 demoApi.get('/cart', (_req, res) => res.json(cart));

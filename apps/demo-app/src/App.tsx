@@ -150,6 +150,8 @@ function Search() {
     const pattern = new RegExp(query, 'i'); // BUG: 사용자 입력을 그대로 정규식으로 사용
     fetch(`/api/search?q=${encodeURIComponent(query)}`)
       .then((r) => r.json())
+      // [버그 6] 최신 요청인지 확인하지 않고 응답을 반영한다.
+      // 늦게 도착한 이전 응답이 최신 검색 결과를 덮어쓸 수 있다.
       .then((data: Product[]) => setResults(data.filter((p) => pattern.test(p.name))));
   };
 

@@ -3,7 +3,7 @@
  * (마우스 배회, 타이핑 지연, 오타 수정, 불필요한 클릭 등 노이즈 포함)
  * 이렇게 만들어진 세션은 실제 사용자 세션과 똑같이 Recorder로 수집된다.
  *
- * 사용법: pnpm simulate [--count 5] [--scenario all|login|search|cart|coupon|cart-count] [--headed]
+ * 사용법: pnpm simulate [--count 5] [--scenario all|login|search|cart|coupon|cart-count|search-race] [--headed]
  * 사전 조건: pnpm dev 실행 중
  */
 import { chromium, type Page } from 'playwright';
@@ -140,6 +140,39 @@ const scenarios: Record<string, (page: Page) => Promise<boolean>> = {
     await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor();
     return true;
   },
+
+  /** 버그 6: 늦은 이전 검색 응답이 최신 검색 결과를 덮어씀 → 사용자 신고 */
+  async 'search-race'(page) {
+    await page.goto(BASE);
+    await page.getByRole('link', { name: '검색', exact: true }).click();
+    const input = page.getByLabel('검색어');
+    const submit = page.getByRole('button', { name: '검색', exact: true });
+    const cards = page.locator('.card');
+    await input.fill('데님');
+    // 첫 요청이 실제로 전송된 뒤 두 번째 요청을 보낸다.
+    await Promise.all([
+      page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return url.pathname === '/api/search' && url.searchParams.get('q') === '데님';
+      }),
+      submit.click(),
+    ]);
+    await input.fill('니트');
+    await submit.click();
+    // 최신 결과가 먼저 표시되고, 그 다음 이전 결과로 덮이는지 확인한다.
+    await cards.filter({ hasText: '울 니트 스웨터' }).waitFor({ timeout: 5000 });
+    await cards.filter({ hasText: '와이드 데님 팬츠' }).waitFor({ timeout: 7000 });
+    const stale = (await input.inputValue()) === '니트'
+      && await cards.count() === 1
+      && await cards.filter({ hasText: '와이드 데님 팬츠' }).count() === 1;
+    if (!stale) return false;
+    await page.getByRole('button', { name: '🐞 문제 신고' }).click();
+    await page.getByPlaceholder('어떤 문제가 있었나요?').fill('니트를 검색했는데 잠시 뒤 이전 검색 결과인 데님 상품으로 바뀌어요.');
+    await page.getByRole('button', { name: '신고 보내기', exact: true }).click();
+    await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor();
+    return true;
+  },
+
 };
 
 async function main() {
