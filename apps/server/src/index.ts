@@ -208,7 +208,10 @@ export function scenarioOf(inc: Incident): string {
     }
   })();
   if (inc.kind === 'inquiry') return '고객 문의';
-  if (inc.kind === 'report') return '쿠폰 가격 (UI·신고)';
+  if (inc.kind === 'report') {
+    if (p === '/cart' || p === '/cart/') return '장바구니 수량 (UI·신고)';
+    return '쿠폰 가격 (UI·신고)';
+  }
   if (p.startsWith('/login') || inc.signals.some((s) => s.kind === 'http' && s.path.includes('login'))) return '로그인 (API 500)';
   if (p.startsWith('/search') || inc.signals.some((s) => s.kind === 'js' && /regular expression/i.test(s.message))) return '검색 (JS 예외)';
   if (p.startsWith('/products')) return '장바구니 (타이밍)';

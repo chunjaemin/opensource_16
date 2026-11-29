@@ -346,7 +346,9 @@ function CartPage({ onChanged }: { onChanged: (n: number) => void }) {
       if (!response.ok) throw new Error('변경 실패');
       const cart: CartItem[] = await response.json();
       setItems(cart);
-      onChanged(cart.reduce((sum, item) => sum + item.qty, 0));
+      // [버그 5] 삭제 성공 후 상단 장바구니 수량 갱신 누락 (stale state).
+      // 수량 변경(PATCH)은 정상적으로 반영되지만 삭제(DELETE)는 목록만 갱신된다.
+      if (qty !== 0) onChanged(cart.reduce((sum, item) => sum + item.qty, 0));
     } catch {
       setError('장바구니를 변경하지 못했습니다. 다시 시도해 주세요.');
     } finally {

@@ -3,7 +3,7 @@
  * (마우스 배회, 타이핑 지연, 오타 수정, 불필요한 클릭 등 노이즈 포함)
  * 이렇게 만들어진 세션은 실제 사용자 세션과 똑같이 Recorder로 수집된다.
  *
- * 사용법: pnpm simulate [--count 5] [--scenario all|login|search|cart|coupon] [--headed]
+ * 사용법: pnpm simulate [--count 5] [--scenario all|login|search|cart|coupon|cart-count] [--headed]
  * 사전 조건: pnpm dev 실행 중
  */
 import { chromium, type Page } from 'playwright';
@@ -104,6 +104,40 @@ const scenarios: Record<string, (page: Page) => Promise<boolean>> = {
     await page.getByPlaceholder('어떤 문제가 있었나요?').pressSequentially(texts[Math.floor(rand(0, texts.length))], { delay: 20 });
     await page.getByRole('button', { name: '보내기' }).click();
     await page.waitForTimeout(800);
+    return true;
+  },
+
+  /** 버그 5: 삭제 후 상단 장바구니 수량과 실제 수량 불일치 → 사용자 신고 */
+  async 'cart-count'(page) {
+    // 기존 재현 실행기와 동일한 격리 방식. 로컬 데모 장바구니만 초기화한다.
+    const reset = await page.request.post(new URL('/api/__reset', BASE).toString());
+    if (!reset.ok()) throw new Error('데모 장바구니 초기화 실패');
+    await page.goto(BASE);
+    await page.locator('.card').first().click();
+    await page.getByTestId('original-price').filter({ hasNotText: '-' }).waitFor();
+    const add = page.getByTestId('add-to-cart');
+    const header = page.getByTestId('cart-count');
+    await add.click();
+    await header.filter({ hasText: /^장바구니 1$/ }).waitFor();
+    await pause(page, 250, 500);
+    await add.click();
+    await header.filter({ hasText: /^장바구니 2$/ }).waitFor();
+    await header.click();
+    const total = page.getByTestId('cart-total-qty');
+    await total.filter({ hasText: /^2개$/ }).waitFor();
+    await pause(page, 300, 700);
+    await page.getByRole('button', { name: '삭제', exact: true }).click();
+    await total.filter({ hasText: /^0개$/ }).waitFor();
+    // 실제 목록/금액은 정상이고 상단 수량만 이전 값을 유지해야 성공이다.
+    const stale = (await header.innerText()).trim() === '장바구니 2';
+    const empty = await page.locator('[data-testid^="cart-item-"]').count() === 0;
+    const zeroPrice = (await page.getByTestId('cart-total-price').innerText()).trim() === '0원';
+    if (!stale || !empty || !zeroPrice) return false;
+    await pause(page, 400, 800);
+    await page.getByRole('button', { name: '🐞 문제 신고' }).click();
+    await page.getByPlaceholder('어떤 문제가 있었나요?').fill('상품을 삭제했는데 장바구니 상단 수량은 2개이고 실제 상품 수량은 0개예요.');
+    await page.getByRole('button', { name: '신고 보내기', exact: true }).click();
+    await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor();
     return true;
   },
 };
