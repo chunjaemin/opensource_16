@@ -32,6 +32,10 @@ type Hint = {
 };
 
 const WIDGET_ATTR = 'data-br-widget';
+/** 이만큼 사용자 행동이 없으면 다음 행동부터 새 세션 */
+const IDLE_MS = 30 * 60_000;
+/** 전체 화면 스냅숏을 다시 찍는 간격 (행동이 있을 때만 찍힌다) */
+const CHECKOUT_MS = 5 * 60_000;
 let started = false;
 
 export function initRecorder(opts: RecorderOptions = {}) {
@@ -42,11 +46,17 @@ export function initRecorder(opts: RecorderOptions = {}) {
   const replayRunId: string | undefined = (window as any).__BR_REPLAY__;
   const source = replayRunId ? 'replay' : (opts.source ?? ((window as any).__BR_SOURCE__ || 'user'));
   const sessionKey = 'br_session';
+  const activityKey = 'br_last_activity';
+  const newSessionId = () => (crypto.randomUUID?.() ?? String(Math.random()).slice(2)).replace(/-/g, '').slice(0, 16);
+  // 같은 탭이라도 오래 쉬었다 돌아오면 새 세션 (새로고침해도 마지막 활동 시각은 남는다)
+  const idleSince = Date.now() - Number(sessionStorage.getItem(activityKey) || 0);
   let sessionId = sessionStorage.getItem(sessionKey);
-  if (!sessionId) {
-    sessionId = (crypto.randomUUID?.() ?? String(Math.random()).slice(2)).replace(/-/g, '').slice(0, 16);
+  if (!sessionId || (!replayRunId && idleSince > IDLE_MS)) {
+    sessionId = newSessionId();
     sessionStorage.setItem(sessionKey, sessionId);
   }
+  let lastActivity = Date.now();
+  sessionStorage.setItem(activityKey, String(lastActivity));
 
   // 로그인 사용자 ID: identifyUser()로 설정. 새로고침해도 같은 탭이면 유지된다
   const userKey = 'br_user';
@@ -54,21 +64,53 @@ export function initRecorder(opts: RecorderOptions = {}) {
 
   const originalFetch = window.fetch.bind(window);
   let buffer: unknown[] = [];
+  /** 전송에 실패한 묶음. 세션이 바뀌어도 원래 세션으로 다시 보낸다 */
+  let retry: { sid: string; events: unknown[] }[] = [];
 
-  async function flush() {
-    if (!buffer.length) return;
-    const events = buffer;
-    buffer = [];
+  async function send(sid: string, events: unknown[]) {
     try {
       await originalFetch(`${endpoint}/br/collect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId, source, runId: replayRunId, userId, events, userAgent: navigator.userAgent }),
+        body: JSON.stringify({ sessionId: sid, source, runId: replayRunId, userId, events, userAgent: navigator.userAgent }),
         keepalive: true,
       });
     } catch {
-      buffer = events.concat(buffer); // 실패 시 다음에 재전송
+      retry.push({ sid, events }); // 실패 시 다음에 재전송
     }
+  }
+
+  async function flush() {
+    const batches = retry;
+    retry = [];
+    if (buffer.length) {
+      batches.push({ sid: sessionId!, events: buffer });
+      buffer = [];
+    }
+    for (const b of batches) await send(b.sid, b.events);
+  }
+
+  // ---------- 쉬었다 돌아오면 새 세션 ----------
+  /** 지금까지의 기록을 이전 세션으로 보내고, 새 세션을 전체 화면 스냅숏부터 시작한다 */
+  function rotateSession() {
+    if (buffer.length) {
+      void send(sessionId!, buffer);
+      buffer = [];
+    }
+    sessionId = newSessionId();
+    sessionStorage.setItem(sessionKey, sessionId);
+    record.takeFullSnapshot(true);
+    custom('br:nav', { kind: 'load', url: location.href });
+  }
+  const onActivity = () => {
+    const now = Date.now();
+    if (!replayRunId && now - lastActivity > IDLE_MS) rotateSession();
+    if (now - lastActivity > 1000) sessionStorage.setItem(activityKey, String(now));
+    lastActivity = now;
+  };
+  // record()보다 먼저, window 캡처 단계에 등록해야 돌아온 첫 행동이 새 세션에 기록된다
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const) {
+    window.addEventListener(type, onActivity, { capture: true, passive: true });
   }
 
   const shapeMask = (v: string) => v.replace(/[A-Za-z]/g, 'x').replace(/[0-9]/g, '0').replace(/[가-힣]/g, '가');
@@ -77,6 +119,8 @@ export function initRecorder(opts: RecorderOptions = {}) {
     emit(e) {
       buffer.push(e);
     },
+    // 주기적으로 전체 화면을 다시 찍어 두면 리플레이를 중간부터 잘라 재생할 수 있다
+    checkoutEveryNms: CHECKOUT_MS,
     maskInputOptions: { password: true },
     maskInputFn: (text, el) => {
       const m = el?.closest?.('[data-mask]')?.getAttribute('data-mask');
@@ -256,7 +300,13 @@ export function initRecorder(opts: RecorderOptions = {}) {
     void flush();
   }
 
-  (window as any).__bugReplay = { sessionId, flush, identify };
+  (window as any).__bugReplay = {
+    get sessionId() {
+      return sessionId;
+    },
+    flush,
+    identify,
+  };
 }
 
 /**

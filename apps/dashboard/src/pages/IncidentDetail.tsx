@@ -1,5 +1,5 @@
-import { signalLabel, type RREvent } from '@br/core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { clipForReplay, signalLabel, type RREvent } from '@br/core';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, fmtTime, KIND_LABEL, type IncidentDetailData } from '../api';
 import Player, { type PlayerHandle } from '../components/Player';
@@ -7,6 +7,9 @@ import Player, { type PlayerHandle } from '../components/Player';
 const CONF_LABEL = { high: '높음', medium: '보통', low: '낮음' } as const;
 const SIDE_LABEL = { frontend: '화면 코드', backend: '서버 코드', both: '화면·서버 둘 다', unknown: '불명' } as const;
 const shortFile = (f: string) => f.split('/').slice(-2).join('/');
+/** 리플레이 구간: 문제 시점 1분 전 ~ 문제(또는 신고) 10초 뒤. 그 이전 기록은 시작 화면을 만드는 데만 쓴다 */
+const REPLAY_BEFORE_MS = 60_000;
+const REPLAY_AFTER_MS = 10_000;
 
 type Jump = (ts: number, play?: boolean) => void;
 
@@ -39,6 +42,15 @@ export default function IncidentDetail() {
     if (data?.incident.sessionId) api.events(data.incident.sessionId).then(setEvents);
   }, [data?.incident.sessionId]);
 
+  // 세션 전체가 아니라 사건 앞뒤만 재생한다 (같은 탭에서 몇 시간씩 이어진 세션이 있음)
+  const anchorTs = data?.incident.anchorTs;
+  const endTs = Math.max(anchorTs ?? 0, data?.incident.reportedAt ?? 0) + REPLAY_AFTER_MS;
+  const fromTs = Math.min(data?.plan.windowStart ?? Infinity, (anchorTs ?? 0) - REPLAY_BEFORE_MS);
+  const replayEvents = useMemo(
+    () => (anchorTs === undefined ? events : clipForReplay(events, fromTs, endTs)),
+    [events, anchorTs, fromTs, endTs],
+  );
+
   if (error) return <div className="panel error">{error}</div>;
   if (!data) return <div className="panel">불러오는 중…</div>;
   const { incident, plan } = data;
@@ -59,7 +71,7 @@ export default function IncidentDetail() {
         <aside className="doc-side">
           <section className="panel sticky">
             <h3>세션 리플레이</h3>
-            <Player ref={player} events={events} initialTs={incident.anchorTs - 5000} />
+            <Player ref={player} events={replayEvents} initialTs={incident.anchorTs - 5000} />
             <div className="replay-bar">
               <button className="ghost" onClick={() => jump(plan.windowStart, true)}>↺ 20초 전부터</button>
               <button className="ghost" onClick={() => jump(incident.anchorTs - 3000, true)}>▶ 문제 직전부터</button>
