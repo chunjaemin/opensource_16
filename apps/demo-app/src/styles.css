@@ -120,3 +120,13 @@ div[data-br-widget] { right: max(20px, calc((100vw - 1128px) / 2)) !important; }
   .cart-item { grid-template-columns: 72px minmax(0, 1fr); }
   .cart-item > strong { grid-column: 2; }
 }
+
+/* 배송 안내 모달 — 신고 위젯(z-index: 99999)은 오버레이보다 위에 유지한다. */
+.delivery-trigger { display: block; margin: 20px 12px 0; }
+.delivery-overlay { position: fixed; inset: 0; z-index: 1000; background: transparent; pointer-events: auto; }
+.delivery-overlay.is-open { background: rgb(15 26 47 / .43); }
+.delivery-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1001; width: min(460px, calc(100% - 32px)); max-height: calc(100vh - 32px); overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 24px; box-shadow: 0 12px 40px rgb(15 26 47 / .18); }
+.delivery-modal-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.delivery-modal-heading h2 { margin: 0; font-size: 22px; }
+.delivery-close { border: 0; background: none; color: var(--muted); font-size: 28px; line-height: 1; padding: 8px; }
+.delivery-modal > button.primary { width: 100%; margin-top: 12px; }

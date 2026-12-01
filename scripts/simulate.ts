@@ -3,7 +3,7 @@
  * (마우스 배회, 타이핑 지연, 오타 수정, 불필요한 클릭 등 노이즈 포함)
  * 이렇게 만들어진 세션은 실제 사용자 세션과 똑같이 Recorder로 수집된다.
  *
- * 사용법: pnpm simulate [--count 5] [--scenario all|login|search|cart|coupon|cart-count|search-race] [--headed]
+ * 사용법: pnpm simulate [--count 5] [--scenario all|login|search|cart|coupon|cart-count|search-race|modal-overlay] [--headed]
  * 사전 조건: pnpm dev 실행 중
  */
 import { chromium, type Page } from 'playwright';
@@ -168,6 +168,54 @@ const scenarios: Record<string, (page: Page) => Promise<boolean>> = {
     if (!stale) return false;
     await page.getByRole('button', { name: '🐞 문제 신고' }).click();
     await page.getByPlaceholder('어떤 문제가 있었나요?').fill('니트를 검색했는데 잠시 뒤 이전 검색 결과인 데님 상품으로 바뀌어요.');
+    await page.getByRole('button', { name: '신고 보내기', exact: true }).click();
+    await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor();
+    return true;
+  },
+
+  /** 버그 7: 배송 안내 X 버튼으로 닫은 후 투명 오버레이가 클릭을 가로챔 */
+  async 'modal-overlay'(page) {
+    await page.goto(BASE);
+    await page.locator('.card').first().click();
+    await page.getByTestId('original-price').filter({ hasNotText: '-' }).waitFor();
+    const trigger = page.getByRole('button', { name: '배송 안내', exact: true });
+    const dialog = page.getByRole('dialog', { name: '배송 안내', exact: true });
+    const overlay = page.getByTestId('delivery-overlay');
+    const add = page.getByTestId('add-to-cart');
+    // 정상 닫기 경로를 먼저 확인한다.
+    await trigger.click();
+    await dialog.waitFor();
+    await dialog.getByRole('button', { name: '확인', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await overlay.waitFor({ state: 'detached' });
+    await add.click({ trial: true });
+    // X 닫기 경로에서는 모달만 사라지고 오버레이가 남는다.
+    await trigger.click();
+    await dialog.getByRole('button', { name: '배송 안내 닫기' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await overlay.waitFor({ state: 'visible' });
+    await add.scrollIntoViewIfNeeded();
+    const rect = await add.boundingBox();
+    if (!rect) return false;
+    const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    const intercepted = await page.evaluate(({ x, y }) => {
+      const target = document.elementFromPoint(x, y);
+      return target?.getAttribute('data-testid') === 'delivery-overlay'
+        && getComputedStyle(target).backgroundColor === 'rgba(0, 0, 0, 0)';
+    }, point);
+    if (!intercepted) return false;
+    const header = page.getByTestId('cart-count');
+    const before = await header.innerText();
+    let cartRequested = false;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/cart') cartRequested = true;
+    });
+    // 실제 마우스 클릭으로 가로채기를 기록한다. force click을 사용하지 않는다.
+    await page.mouse.click(point.x, point.y);
+    await pause(page, 500, 800);
+    if (cartRequested || (await header.innerText()) !== before) return false;
+    await page.getByRole('button', { name: '🐞 문제 신고' }).click();
+    await page.getByPlaceholder('어떤 문제가 있었나요?').fill('배송 안내 모달을 X로 닫은 뒤 장바구니 담기 버튼을 눌러도 반응이 없어요.');
     await page.getByRole('button', { name: '신고 보내기', exact: true }).click();
     await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor();
     return true;

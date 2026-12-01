@@ -233,9 +233,27 @@ function ProductPage({ onAdded }: { onAdded: (n: number) => void }) {
   const [discount, setDiscount] = useState(0);
   const [couponMsg, setCouponMsg] = useState('');
   const [couponInvalid, setCouponInvalid] = useState(false);
+  const [deliveryOpen, setDeliveryOpen] = useState(false);
+  const [deliveryOverlay, setDeliveryOverlay] = useState(false);
+
+  const openDelivery = () => {
+    setDeliveryOverlay(true);
+    setDeliveryOpen(true);
+  };
+  const confirmDelivery = () => {
+    setDeliveryOpen(false);
+    setDeliveryOverlay(false);
+  };
+  const closeDelivery = () => {
+    setDeliveryOpen(false);
+    // [버그 7] X로 닫으면 모달만 사라지고 투명한 오버레이가 남아 클릭을 가로챈다.
+    // setDeliveryOverlay(false) 누락
+  };
 
   useEffect(() => {
     setProduct(undefined);
+    setDeliveryOpen(false);
+    setDeliveryOverlay(false);
     fetch(`/api/products/${id}`).then((r) => r.json()).then(setProduct);
   }, [id]);
 
@@ -299,11 +317,28 @@ function ProductPage({ onAdded }: { onAdded: (n: number) => void }) {
           </div>
           <button className="primary product-cart" data-testid="add-to-cart" onClick={addToCart}>장바구니 담기</button>
         </div>
+        <button type="button" className="linklike delivery-trigger" onClick={openDelivery}>배송 안내</button>
         {document.querySelector('[data-br-open]') && (
           <button type="button" data-br-widget="" className="linklike product-report" onClick={openReportWidget}>결제 금액에 문제 신고</button>
         )}
         </section>
       </div>
+      {deliveryOverlay && (
+        <div className={`delivery-overlay${deliveryOpen ? ' is-open' : ''}`}
+          data-testid="delivery-overlay" aria-hidden="true" />
+      )}
+      {deliveryOpen && (
+        <section className="delivery-modal" role="dialog" aria-label="배송 안내" aria-modal="true"
+          onKeyDown={(event) => { if (event.key === 'Escape') confirmDelivery(); }}>
+          <div className="delivery-modal-heading">
+            <h2>배송 안내</h2>
+            <button type="button" className="delivery-close" aria-label="배송 안내 닫기" onClick={closeDelivery}>×</button>
+          </div>
+          <p>일반 배송은 주문 후 영업일 기준 2~3일 정도 소요됩니다.</p>
+          <p className="muted">배송비 3,000원 · 50,000원 이상 무료 배송</p>
+          <button type="button" className="primary" onClick={confirmDelivery} autoFocus>확인</button>
+        </section>
+      )}
     </>
   );
 }

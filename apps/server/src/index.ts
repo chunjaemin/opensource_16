@@ -211,6 +211,7 @@ export function scenarioOf(inc: Incident): string {
   if (inc.kind === 'report') {
     if (p === '/cart' || p === '/cart/') return '장바구니 수량 (UI·신고)';
     if (p === '/search' || p === '/search/') return '검색 응답 순서 (UI·신고)';
+    if (p.startsWith('/products/') && /배송 안내|오버레이|모달/i.test(inc.reportText ?? '')) return '모달 클릭 차단 (UI·신고)';
     return '쿠폰 가격 (UI·신고)';
   }
   if (p.startsWith('/login') || inc.signals.some((s) => s.kind === 'http' && s.path.includes('login'))) return '로그인 (API 500)';
