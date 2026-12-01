@@ -209,6 +209,7 @@ export function scenarioOf(inc: Incident): string {
   })();
   if (inc.kind === 'inquiry') return '고객 문의';
   if (inc.kind === 'report') {
+    if (p === '/orders' || p === '/orders/' || p === '/checkout' || p === '/checkout/') return '중복 주문 (UI·신고)';
     if (p === '/cart' || p === '/cart/') return '장바구니 수량 (UI·신고)';
     if (p === '/search' || p === '/search/') return '검색 응답 순서 (UI·신고)';
     if (p.startsWith('/products/') && /배송 안내|오버레이|모달/i.test(inc.reportText ?? '')) return '모달 클릭 차단 (UI·신고)';

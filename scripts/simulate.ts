@@ -3,7 +3,7 @@
  * (마우스 배회, 타이핑 지연, 오타 수정, 불필요한 클릭 등 노이즈 포함)
  * 이렇게 만들어진 세션은 실제 사용자 세션과 똑같이 Recorder로 수집된다.
  *
- * 사용법: pnpm simulate [--count 5] [--scenario all|login|search|cart|coupon|cart-count|search-race|modal-overlay] [--headed]
+ * 사용법: pnpm simulate [--count 5] [--scenario all|login|search|cart|coupon|cart-count|search-race|modal-overlay|duplicate-order] [--headed]
  * 사전 조건: pnpm dev 실행 중
  */
 import { chromium, type Page } from 'playwright';
@@ -216,6 +216,47 @@ const scenarios: Record<string, (page: Page) => Promise<boolean>> = {
     if (cartRequested || (await header.innerText()) !== before) return false;
     await page.getByRole('button', { name: '🐞 문제 신고' }).click();
     await page.getByPlaceholder('어떤 문제가 있었나요?').fill('배송 안내 모달을 X로 닫은 뒤 장바구니 담기 버튼을 눌러도 반응이 없어요.');
+    await page.getByRole('button', { name: '신고 보내기', exact: true }).click();
+    await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor();
+    return true;
+  },
+
+  /** 버그 8: 같은 결제 시도의 연속 클릭으로 주문 2건 생성 → 사용자 신고 */
+  async 'duplicate-order'(page) {
+    const reset = await page.request.post(new URL('/api/__reset', BASE).toString());
+    if (!reset.ok()) throw new Error('데모 상태 초기화 실패');
+    await page.goto(BASE);
+    await page.locator('.card').first().click();
+    await page.getByTestId('original-price').filter({ hasNotText: '-' }).waitFor();
+    await page.getByTestId('add-to-cart').click();
+    await page.getByTestId('cart-count').filter({ hasText: /^장바구니 1$/ }).click();
+    await page.getByRole('link', { name: '주문 페이지로 이동', exact: true }).click();
+    await page.getByTestId('checkout-total').filter({ hasText: /^29,000원$/ }).waitFor();
+    const submit = page.getByTestId('place-order');
+    const isOrder = (request: import('playwright').Request) =>
+      request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders';
+    const responses: import('playwright').Response[] = [];
+    page.on('response', (response) => { if (isOrder(response.request())) responses.push(response); });
+    const [first] = await Promise.all([page.waitForRequest(isOrder), submit.click()]);
+    const [second] = await Promise.all([page.waitForRequest(isOrder), submit.click()]);
+    const token = first.postDataJSON().checkoutId;
+    if (!token || token !== second.postDataJSON().checkoutId) return false;
+    // 두 요청 모두 성공 응답을 받고 주문 처리가 끝날 때까지 기다린다.
+    await page.getByTestId('place-order').filter({ hasText: '주문하기' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '주문 처리 완료' }).waitFor({ timeout: 8000 });
+    if (responses.length !== 2 || responses.some((r) => r.status() !== 201)) return false;
+    const read = await page.request.get(new URL('/api/orders', BASE).toString());
+    if (!read.ok()) return false;
+    const orders = await read.json() as { id: string; checkoutId: string; items: { productId: number; qty: number }[]; total: number }[];
+    if (orders.length !== 2 || orders[0].id === orders[1].id ||
+        !orders.every((o) => o.checkoutId === token && o.total === 29000 && o.items.length === 1 && o.items[0].productId === 1 && o.items[0].qty === 1)) return false;
+    await page.getByRole('link', { name: '주문 내역 확인', exact: true }).click();
+    await page.getByTestId('order-count').filter({ hasText: /^2건$/ }).waitFor();
+    const rows = page.locator('[data-testid^="order-row-"]');
+    if (await rows.count() !== 2 || await rows.filter({ hasText: '베이직 셔츠 × 1개' }).count() !== 2 ||
+        (await page.getByTestId('orders-total').innerText()).trim() !== '58,000원') return false;
+    await page.getByRole('button', { name: '🐞 문제 신고' }).click();
+    await page.getByPlaceholder('어떤 문제가 있었나요?').fill('주문하기 버튼을 연속 클릭했더니 같은 상품의 주문이 2건 중복 생성됐어요.');
     await page.getByRole('button', { name: '신고 보내기', exact: true }).click();
     await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor();
     return true;

@@ -28,6 +28,13 @@ interface CartItem {
   qty: number;
 }
 
+interface DemoOrder {
+  id: string;
+  checkoutId: string;
+  items: { productId: number; qty: number; name: string; price: number }[];
+  total: number;
+}
+
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 const PRODUCT_PHOTOS: Readonly<Record<number, string>> = {
   1: 'basic-shirt',
@@ -83,6 +90,7 @@ export default function App() {
           <nav className="shop-nav" aria-label="쇼핑몰">
             <NavLink to="/" end>상품</NavLink>
             <NavLink to="/search">검색</NavLink>
+            <NavLink to="/orders">주문 내역</NavLink>
           </nav>
           <div className="shop-account">
             <Link to="/search" className="shop-search-icon" aria-label="상품 찾기">
@@ -106,6 +114,8 @@ export default function App() {
           <Route path="/search" element={<Search />} />
           <Route path="/login" element={<Login onLogin={login} />} />
           <Route path="/cart" element={<CartPage onChanged={setCartCount} />} />
+          <Route path="/checkout" element={<CheckoutPage />} />
+          <Route path="/orders" element={<OrdersPage />} />
           <Route path="/products/:id" element={<ProductPage onAdded={setCartCount} />} />
         </Routes>
       </main>
@@ -433,10 +443,125 @@ function CartPage({ onChanged }: { onChanged: (n: number) => void }) {
               <h2>주문 요약</h2>
               <div className="price-line">전체 상품 수량 <strong data-testid="cart-total-qty">{count}개</strong></div>
               <div className="price-line strong">총 상품 금액 <span data-testid="cart-total-price">{won(total)}</span></div>
+              {count > 0 && !busy && !error && <Link className="checkout-link" to="/checkout">주문 페이지로 이동</Link>}
             </aside>
           </div>
         </>
       )}
+    </section>
+  );
+}
+
+
+async function readDemoData<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('조회 실패');
+  return res.json();
+}
+
+function CheckoutPage() {
+  const [checkoutId] = useState(() => crypto.randomUUID());
+  const [items, setItems] = useState<CartItem[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(0);
+  const [completed, setCompleted] = useState<DemoOrder[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([readDemoData<CartItem[]>('/api/cart'), readDemoData<Product[]>('/api/products')])
+      .then(([cart, catalog]) => { if (active) { setItems(cart); setProducts(catalog); } })
+      .catch(() => { if (active) setError('주문 정보를 불러오지 못했습니다.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  const total = items.reduce((sum, item) =>
+    sum + (products.find((p) => p.id === item.productId)?.price ?? 0) * item.qty, 0);
+
+  const placeOrder = async () => {
+    if (loading || !items.length || completed.length > 0) return;
+    // [버그 8] pending 상태를 확인하지 않아 응답 전 연속 클릭이 모두 전송된다.
+    setPending((n) => n + 1);
+    setError('');
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ checkoutId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '주문 실패');
+      setCompleted((prev) => [...prev, data as DemoOrder]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '주문 실패');
+    } finally {
+      setPending((n) => n - 1);
+    }
+  };
+
+  return (
+    <section className="checkout-page">
+      <div className="shop-heading"><h1>주문 및 결제</h1><Link className="linklike" to="/cart">장바구니로 돌아가기</Link></div>
+      <p className="muted">테스트 주문입니다. 실제 결제 및 배송은 진행되지 않습니다. 주문 후 장바구니는 유지됩니다.</p>
+      {error && <p className="shop-error" role="alert">{error}</p>}
+      {loading ? <p role="status">불러오는 중…</p> : (
+        <div className="cart-layout">
+          <div>
+            {items.length === 0 && <div className="shop-empty">장바구니가 비어 있습니다.</div>}
+            {items.map((item) => {
+              const product = products.find((p) => p.id === item.productId);
+              return <article className="cart-item" key={item.productId}>
+                <ProductPhoto product={product} />
+                <div><strong>{product?.name ?? `상품 ${item.productId}`}</strong><p className="muted">수량 {item.qty}개</p></div>
+                <strong>{product ? won(product.price * item.qty) : '-'}</strong>
+              </article>;
+            })}
+            <div className="checkout-details"><h2>배송 및 결제 정보</h2><p>배송지: 테스트용 주소 (개인정보 입력 없음)</p><p>결제 방법: 데모 결제</p></div>
+          </div>
+          <aside className="cart-summary">
+            <h2>주문 요약</h2>
+            <div className="price-line strong">총 주문 금액 <span data-testid="checkout-total">{won(total)}</span></div>
+            <button className="primary checkout-submit" type="button" data-testid="place-order"
+              disabled={items.length === 0 || completed.length > 0 || (Boolean(error) && products.length === 0)} onClick={placeOrder}>주문하기</button>
+            <p role="status" className="muted">{pending > 0 ? '주문 처리 중…' : completed.length > 0 ? '주문 처리 완료' : ''}</p>
+            {completed.length > 0 && <Link className="checkout-link" to="/orders">주문 내역 확인</Link>}
+          </aside>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function OrdersPage() {
+  const [orders, setOrders] = useState<DemoOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    readDemoData<DemoOrder[]>('/api/orders')
+      .then((data) => { if (active) setOrders(data); })
+      .catch(() => { if (active) setError('주문 내역을 불러오지 못했습니다.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+  return (
+    <section className="orders-page">
+      <div className="shop-heading"><h1>주문 내역</h1><Link className="linklike" to="/">쇼핑 계속하기</Link></div>
+      {error && <p className="shop-error" role="alert">{error}</p>}
+      {loading ? <p role="status">불러오는 중…</p> : !error && <>
+        <div className="catalog-heading"><strong>전체 주문</strong><span data-testid="order-count">{orders.length}건</span></div>
+        {orders.length === 0 && <div className="shop-empty">아직 주문 내역이 없습니다.</div>}
+        <div className="order-list">
+          {orders.map((order) => <article className="order-row" key={order.id} data-testid={`order-row-${order.id}`}>
+            <strong>{order.id}</strong>
+            <div>{order.items.map((item) => <p key={item.productId}>{item.name} × {item.qty}개</p>)}</div>
+            <strong>{won(order.total)}</strong>
+          </article>)}
+        </div>
+        <div className="price-line strong">전체 주문 금액 <span data-testid="orders-total">{won(orders.reduce((sum, order) => sum + order.total, 0))}</span></div>
+      </>}
     </section>
   );
 }
