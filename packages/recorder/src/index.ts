@@ -31,6 +31,8 @@ type Hint = {
   css?: string;
 };
 
+type EventBatch = { sessionId: string; userId: string | null; events: unknown[] };
+
 const WIDGET_ATTR = 'data-br-widget';
 /** 이만큼 사용자 행동이 없으면 다음 행동부터 새 세션 */
 const IDLE_MS = 30 * 60_000;
@@ -50,12 +52,11 @@ export function initRecorder(opts: RecorderOptions = {}) {
   const newSessionId = () => (crypto.randomUUID?.() ?? String(Math.random()).slice(2)).replace(/-/g, '').slice(0, 16);
   // 같은 탭이라도 오래 쉬었다 돌아오면 새 세션 (새로고침해도 마지막 활동 시각은 남는다)
   const idleSince = Date.now() - Number(sessionStorage.getItem(activityKey) || 0);
-  let sessionId = sessionStorage.getItem(sessionKey);
-  if (!sessionId || (!replayRunId && idleSince > IDLE_MS)) {
-    sessionId = newSessionId();
-    sessionStorage.setItem(sessionKey, sessionId);
-  }
+  const previousSessionId = sessionStorage.getItem(sessionKey);
+  let sessionId = !previousSessionId || (!replayRunId && idleSince > IDLE_MS) ? newSessionId() : previousSessionId;
+  sessionStorage.setItem(sessionKey, sessionId);
   let lastActivity = Date.now();
+  let lastStoredActivity = lastActivity;
   sessionStorage.setItem(activityKey, String(lastActivity));
 
   // 로그인 사용자 ID: identifyUser()로 설정. 새로고침해도 같은 탭이면 유지된다
@@ -65,38 +66,55 @@ export function initRecorder(opts: RecorderOptions = {}) {
   const originalFetch = window.fetch.bind(window);
   let buffer: unknown[] = [];
   /** 전송에 실패한 묶음. 세션이 바뀌어도 원래 세션으로 다시 보낸다 */
-  let retry: { sid: string; events: unknown[] }[] = [];
+  let retry: EventBatch[] = [];
+  let sendQueue: Promise<boolean> | undefined;
 
-  async function send(sid: string, events: unknown[]) {
+  async function send(batch: EventBatch) {
     try {
-      await originalFetch(`${endpoint}/br/collect`, {
+      const response = await originalFetch(`${endpoint}/br/collect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: sid, source, runId: replayRunId, userId, events, userAgent: navigator.userAgent }),
+        body: JSON.stringify({ ...batch, source, runId: replayRunId, userAgent: navigator.userAgent }),
         keepalive: true,
       });
+      return response.ok;
     } catch {
-      retry.push({ sid, events }); // 실패 시 다음에 재전송
+      return false;
     }
   }
 
-  async function flush() {
-    const batches = retry;
-    retry = [];
-    if (buffer.length) {
-      batches.push({ sid: sessionId!, events: buffer });
-      buffer = [];
-    }
-    for (const b of batches) await send(b.sid, b.events);
+  function flush(): Promise<boolean> {
+    const batch: EventBatch | undefined = buffer.length ? { sessionId, userId, events: buffer } : undefined;
+    if (!batch && !retry.length) return sendQueue ?? Promise.resolve(true);
+    buffer = [];
+
+    const drain = async () => {
+      const batches = retry;
+      retry = [];
+      if (batch) batches.push(batch);
+
+      // 같은 세션의 새 이벤트가 재전송 대기 중인 앞선 이벤트를 추월하지 않게 한다.
+      const blocked = new Set<string>();
+      let delivered = true;
+      for (const pending of batches) {
+        if (blocked.has(pending.sessionId) || !await send(pending)) {
+          blocked.add(pending.sessionId);
+          retry.push(pending);
+          if (!batch || pending === batch) delivered = false;
+        }
+      }
+      return delivered;
+    };
+    const task = sendQueue ? sendQueue.then(drain) : drain();
+    sendQueue = task;
+    void task.then(() => { if (sendQueue === task) sendQueue = undefined; });
+    return task;
   }
 
   // ---------- 쉬었다 돌아오면 새 세션 ----------
   /** 지금까지의 기록을 이전 세션으로 보내고, 새 세션을 전체 화면 스냅숏부터 시작한다 */
   function rotateSession() {
-    if (buffer.length) {
-      void send(sessionId!, buffer);
-      buffer = [];
-    }
+    void flush();
     sessionId = newSessionId();
     sessionStorage.setItem(sessionKey, sessionId);
     record.takeFullSnapshot(true);
@@ -105,7 +123,10 @@ export function initRecorder(opts: RecorderOptions = {}) {
   const onActivity = () => {
     const now = Date.now();
     if (!replayRunId && now - lastActivity > IDLE_MS) rotateSession();
-    if (now - lastActivity > 1000) sessionStorage.setItem(activityKey, String(now));
+    if (now - lastStoredActivity > 1000) {
+      sessionStorage.setItem(activityKey, String(now));
+      lastStoredActivity = now;
+    }
     lastActivity = now;
   };
   // record()보다 먼저, window 캡처 단계에 등록해야 돌아온 첫 행동이 새 세션에 기록된다
@@ -286,7 +307,7 @@ export function initRecorder(opts: RecorderOptions = {}) {
 
   if (opts.reportButton !== false && !replayRunId) mountReportWidget((text) => {
     custom('br:report', { text, url: location.href });
-    void flush();
+    return flush();
   });
 
   function identify(id: string | null) {
@@ -317,33 +338,57 @@ export function identifyUser(userId: string | null) {
   (window as any).__bugReplay?.identify(userId);
 }
 
-function mountReportWidget(onSubmit: (text: string) => void) {
+export function openReportWidget() {
+  document.querySelector<HTMLButtonElement>(`[${WIDGET_ATTR}] [data-br-open]`)?.click();
+}
+
+function mountReportWidget(onSubmit: (text: string) => Promise<boolean>) {
   const root = document.createElement('div');
   root.setAttribute(WIDGET_ATTR, '');
-  root.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;font-family:system-ui,sans-serif';
+  root.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999';
   root.innerHTML = `
-    <div data-br-panel style="display:none;width:280px;padding:12px;margin-bottom:8px;background:#fff;border:1px solid #ddd;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.15)">
-      <div style="font-weight:600;margin-bottom:6px">문제 신고</div>
-      <textarea data-br-text rows="3" placeholder="어떤 문제가 있었나요?" style="width:100%;box-sizing:border-box;resize:vertical"></textarea>
-      <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
-        <button data-br-cancel type="button">취소</button>
-        <button data-br-send type="button" style="background:#e5484d;color:#fff;border:0;border-radius:6px;padding:4px 10px">보내기</button>
-      </div>
-    </div>
-    <button data-br-open type="button" style="float:right;background:#111;color:#fff;border:0;border-radius:999px;padding:10px 14px;cursor:pointer">🐞 문제 신고</button>`;
-  const panel = root.querySelector<HTMLElement>('[data-br-panel]')!;
+    <div data-br-status role="status"></div>
+    <button data-br-open type="button" aria-label="🐞 문제 신고" aria-haspopup="dialog">문제 신고</button>
+    <dialog data-br-panel aria-labelledby="br-report-title">
+      <form>
+        <h2 id="br-report-title">문제 신고</h2>
+        <p>값이나 화면이 예상과 다르게 보인 상황을 알려주세요.</p>
+        <p data-br-context></p>
+        <label for="br-report-message">어떤 문제가 있었나요?</label>
+        <textarea id="br-report-message" data-br-text rows="3" placeholder="어떤 문제가 있었나요?" required></textarea>
+        <footer>
+          <button data-br-cancel type="button">취소</button>
+          <button data-br-send type="submit">신고 보내기</button>
+        </footer>
+      </form>
+    </dialog>`;
+  const panel = root.querySelector<HTMLDialogElement>('[data-br-panel]')!;
   const text = root.querySelector<HTMLTextAreaElement>('[data-br-text]')!;
+  const context = root.querySelector<HTMLElement>('[data-br-context]')!;
+  const status = root.querySelector<HTMLElement>('[data-br-status]')!;
+  const send = root.querySelector<HTMLButtonElement>('[data-br-send]')!;
+  let statusTimer: number | undefined;
   root.querySelector('[data-br-open]')!.addEventListener('click', () => {
-    panel.style.display = 'block';
+    const heading = document.querySelector('main h1')?.textContent?.trim();
+    context.textContent = [heading, location.pathname].filter(Boolean).join(' · ');
+    if (!panel.open) panel.showModal();
     text.focus();
   });
-  root.querySelector('[data-br-cancel]')!.addEventListener('click', () => (panel.style.display = 'none'));
-  root.querySelector('[data-br-send]')!.addEventListener('click', () => {
-    if (!text.value.trim()) return;
-    onSubmit(text.value.trim());
+  root.querySelector('[data-br-cancel]')!.addEventListener('click', () => panel.close());
+  panel.querySelector('form')!.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const message = text.value.trim();
+    if (!message || send.disabled) return;
+    send.disabled = true;
+    send.textContent = '보내는 중…';
+    const sent = await onSubmit(message);
+    send.disabled = false;
+    send.textContent = '신고 보내기';
     text.value = '';
-    panel.style.display = 'none';
-    alert('신고가 접수되었습니다. 감사합니다!');
+    panel.close();
+    status.textContent = sent ? '문제 신고를 보냈습니다.' : '전송에 실패했습니다. 연결이 복구되면 다시 시도합니다.';
+    window.clearTimeout(statusTimer);
+    statusTimer = window.setTimeout(() => { status.textContent = ''; }, 4000);
   });
   const attach = () => document.body.appendChild(root);
   if (document.body) attach();

@@ -43,9 +43,9 @@ export interface InquiryLocateData {
 }
 
 export const CLASSIFICATION_LABEL: Record<InquiryLocateData['classification'], string> = {
-  bug: '🐞 버그 의심',
-  usage: '💡 사용법 혼란 가능',
-  no_record: '❔ 맞는 기록 없음',
+  bug: '버그 의심',
+  usage: '사용법 혼란 가능',
+  no_record: '맞는 기록 없음',
 };
 
 /** 사건 종류 표시 (목록·상세 공통) */
@@ -104,9 +104,9 @@ export const fmtDuration = (ms: number) => {
 };
 
 export const VERDICT_LABEL: Record<string, string> = {
-  reproduced: '✅ 재현 성공',
-  not_reproduced: '⚠️ 미재현',
-  env_insufficient: '⛔ 환경 부족',
+  reproduced: '재현됨',
+  not_reproduced: '미재현',
+  env_insufficient: '환경 부족',
 };
 
 export const MODE_LABEL: Record<RunMode, string> = {
@@ -115,4 +115,16 @@ export const MODE_LABEL: Record<RunMode, string> = {
   latency: '타이밍 + API 지연 재현',
 };
 
-export const fmtTime = (ts: number) => new Date(ts).toLocaleString('ko-KR', { hour12: false });
+export const fmtTime = (ts: number, compact = false) => new Date(ts).toLocaleString('ko-KR', compact
+  ? { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+  : { hour12: false });
+
+export function casePath(value: string) {
+  if (!value) return '—';
+  try {
+    const url = new URL(value, 'http://localhost');
+    return url.pathname + url.search;
+  } catch {
+    return value;
+  }
+}

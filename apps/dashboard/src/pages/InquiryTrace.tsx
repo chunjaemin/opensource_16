@@ -81,12 +81,12 @@ export default function InquiryTrace() {
 
   return (
     <div className="detail-page">
-      <div className="panel">
-        <h2>고객 문의 추적</h2>
-        <p className="muted small">
-          이메일·전화로 들어온 문의를 사용자 ID로 세션과 연결하고, AI가 문의 내용과 맞는 순간을 찾습니다. 사람이 리플레이로 확인한 뒤
-          사건으로 만들면 기존 재현 파이프라인으로 넘어갑니다. 문의 내용의 연락처 등은 가린 뒤 AI에 보냅니다.
-        </p>
+      <header className="page-heading">
+        <h1>고객 문의 추적</h1>
+        <p>사용자 ID와 문의 내용으로 당시 세션에서 문제 시점을 찾습니다.</p>
+      </header>
+      <section className="panel inquiry-input">
+        <h2>문의 정보</h2>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -94,7 +94,10 @@ export default function InquiryTrace() {
           }}
         >
           <div className="row gap">
-            <input className="search" value={userId} onChange={(e) => setUserId(e.target.value)} placeholder="사용자 ID (예: tester@demo.com)" />
+            <label>사용자 ID
+              <input className="search" value={userId} onChange={(e) => setUserId(e.target.value)} placeholder="예: tester@demo.com" required />
+            </label>
+            <label>검색 기간
             <select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
               {PERIODS.map((p) => (
                 <option key={p.hours} value={p.hours}>
@@ -102,13 +105,17 @@ export default function InquiryTrace() {
                 </option>
               ))}
             </select>
+            </label>
           </div>
+          <label htmlFor="inquiry-text">문의 내용</label>
           <textarea
+            id="inquiry-text"
             className="inquiry-text"
             rows={3}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="문의 내용 (예: 쿠폰을 넣었더니 결제 금액이 0원으로 나와서 결제를 못 했어요)"
+            placeholder="예: 쿠폰을 넣었더니 결제 금액이 0원으로 나와 결제를 못 했어요."
+            required
           />
           <div className="row gap">
             <button className="primary" type="submit" disabled={busy || !userId.trim() || !text.trim()}>
@@ -121,8 +128,9 @@ export default function InquiryTrace() {
             )}
           </div>
         </form>
-        {error && <div className="callout warn">{error}</div>}
-      </div>
+        <p className="muted small">문의 내용의 연락처 등은 가린 뒤 AI에 전달합니다.</p>
+        {error && <div className="callout warn" role="alert">{error}</div>}
+      </section>
 
       {result && (
         <div className="cols">

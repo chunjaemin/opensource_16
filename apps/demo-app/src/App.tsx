@@ -1,6 +1,6 @@
-import { identifyUser } from '@br/recorder';
+import { identifyUser, openReportWidget } from '@br/recorder';
 import { useEffect, useState } from 'react';
-import { Link, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 
 interface LoginUser {
   name: string;
@@ -24,6 +24,22 @@ interface Product {
 }
 
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
+const PRODUCT_PHOTOS: Readonly<Record<number, string>> = {
+  1: 'basic-shirt',
+  2: 'wide-jeans',
+  3: 'knit-sweater',
+  4: 'check-shirt',
+  5: 'canvas-sneakers',
+};
+
+function ProductPhoto({ product, large = false }: { product?: Product; large?: boolean }) {
+  const photo = product && PRODUCT_PHOTOS[product.id];
+  return (
+    <div className={`thumb${large ? ' big' : ''}`} aria-hidden="true">
+      {photo && <img src={`/media/${photo}.jpg`} alt="" loading={large ? 'eager' : 'lazy'} />}
+    </div>
+  );
+}
 
 export default function App() {
   const [cartCount, setCartCount] = useState(0);
@@ -45,21 +61,28 @@ export default function App() {
 
   return (
     <div className="shop">
-      <header>
-        <Link to="/" className="logo">🛒 DemoShop</Link>
-        <nav>
-          <Link to="/">홈</Link>
-          <Link to="/search">검색</Link>
-          {user ? (
-            <>
-              <span className="user">{user.name}님</span>
-              <button type="button" className="linklike" onClick={logout}>로그아웃</button>
-            </>
-          ) : (
-            <Link to="/login">로그인</Link>
-          )}
-          <span className="cart" data-testid="cart-count">장바구니 {cartCount}</span>
-        </nav>
+      <header className="shop-header">
+        <div className="shop-top">
+          <Link to="/" className="logo">DemoShop</Link>
+          <nav className="shop-nav" aria-label="쇼핑몰">
+            <NavLink to="/" end>상품</NavLink>
+            <NavLink to="/search">검색</NavLink>
+          </nav>
+          <div className="shop-account">
+            <Link to="/search" className="shop-search-icon" aria-label="상품 찾기">
+              <img src="/media/search.svg" alt="" />
+            </Link>
+            {user ? (
+              <>
+                <span className="user">{user.name}님</span>
+                <button type="button" className="linklike" onClick={logout}>로그아웃</button>
+              </>
+            ) : (
+              <Link className="linklike" to="/login">로그인</Link>
+            )}
+            <span className="cart" data-testid="cart-count">장바구니 {cartCount}</span>
+          </div>
+        </div>
       </header>
       <main>
         <Routes>
@@ -75,8 +98,8 @@ export default function App() {
 
 function ProductCard({ p }: { p: Product }) {
   return (
-    <Link to={`/products/${p.id}`} className="card">
-      <div className="thumb">👕</div>
+    <Link to={`/products/${p.id}`} className="card" aria-label={`👕 ${p.name} ${won(p.price)}`}>
+      <ProductPhoto product={p} />
       <div className="name">{p.name}</div>
       <div className="price">{won(p.price)}</div>
     </Link>
@@ -90,8 +113,13 @@ function Home() {
   }, []);
   return (
     <>
-      <h1>오늘의 추천 상품</h1>
+      <div className="shop-heading">
+        <h1>상품 둘러보기</h1>
+        <Link className="linklike" to="/search">상품 검색</Link>
+      </div>
+      <div className="catalog-heading"><strong>전체 상품</strong><span>{list.length}개</span></div>
       <div className="grid">{list.map((p) => <ProductCard key={p.id} p={p} />)}</div>
+      <footer className="shop-footer"><strong>DemoShop</strong><span>테스트 쇼핑몰</span></footer>
     </>
   );
 }
@@ -111,14 +139,20 @@ function Search() {
   return (
     <>
       <h1>상품 검색</h1>
-      <div className="row">
-        <label htmlFor="q">검색어</label>
+      <form className="search-form" onSubmit={(event) => { event.preventDefault(); onSearch(); }}>
+        <label className="sr-only" htmlFor="q">검색어</label>
         <input id="q" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="예: 셔츠" />
-        <button onClick={onSearch}>검색</button>
-      </div>
-      <div data-testid="search-result-count" className="muted">
+        <button className="primary" type="submit">검색</button>
+      </form>
+      <p data-testid="search-result-count" className="search-result-count" role="status">
         {results === null ? '' : `검색 결과 ${results.length}건`}
-      </div>
+      </p>
+      {results?.length === 0 && (
+        <div className="shop-empty">
+          <strong>검색 결과가 없습니다</strong>
+          <p>다른 상품 이름으로 검색해 보세요.</p>
+        </div>
+      )}
       <div className="grid">{results?.map((p) => <ProductCard key={p.id} p={p} />)}</div>
     </>
   );
@@ -153,7 +187,7 @@ function Login({ onLogin }: { onLogin: (u: LoginUser) => void }) {
   };
 
   return (
-    <>
+    <section className="login-page">
       <h1>로그인</h1>
       <form className="form" onSubmit={submit}>
         <label htmlFor="email">이메일</label>
@@ -161,11 +195,11 @@ function Login({ onLogin }: { onLogin: (u: LoginUser) => void }) {
         <input id="email" type="email" data-mask="shape" value={email} onChange={(e) => setEmail(e.target.value)} />
         <label htmlFor="password">비밀번호</label>
         <input id="password" type="password" name="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        <button type="submit">로그인</button>
-        <div data-testid="login-message" className="error">{message}</div>
-        <div className="muted">시연용 계정: tester@demo.com / test1234</div>
+        <button className="primary" type="submit">로그인</button>
+        <div data-testid="login-message" className={message ? 'shop-error' : undefined} role="status">{message}</div>
+        <div className="demo-account"><strong>시연용 계정</strong><code>tester@demo.com / test1234</code></div>
       </form>
-    </>
+    </section>
   );
 }
 
@@ -179,6 +213,7 @@ function ProductPage({ onAdded }: { onAdded: (n: number) => void }) {
   const [coupon, setCoupon] = useState('');
   const [discount, setDiscount] = useState(0);
   const [couponMsg, setCouponMsg] = useState('');
+  const [couponInvalid, setCouponInvalid] = useState(false);
 
   useEffect(() => {
     setProduct(undefined);
@@ -199,12 +234,14 @@ function ProductPage({ onAdded }: { onAdded: (n: number) => void }) {
 
   const applyCoupon = async () => {
     setCouponMsg('');
+    setCouponInvalid(false);
     const res = await fetch('/api/coupon', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: coupon }),
     });
     if (!res.ok) {
+      setCouponInvalid(true);
       setCouponMsg('유효하지 않은 쿠폰입니다.');
       return;
     }
@@ -216,26 +253,38 @@ function ProductPage({ onAdded }: { onAdded: (n: number) => void }) {
   const finalPrice = product ? Math.max(0, Math.round(product.price * (1 - discount))) : 0;
 
   return (
-    <div className="detail">
-      <div className="thumb big">👕</div>
-      <div>
+    <>
+      <nav className="shop-breadcrumb" aria-label="현재 위치">
+        <Link to="/">전체 상품</Link>{product && <span>› {product.name}</span>}
+      </nav>
+      <div className="detail">
+        <ProductPhoto product={product} large />
+        <section className="product-info" aria-busy={!product}>
+        {product?.id === 2 && <span className="product-tag">인디고</span>}
         <h1 data-testid="product-name">{product ? product.name : '불러오는 중…'}</h1>
-        <p className="muted">{product?.description}</p>
-        <div className="price-line">
-          정가 <span data-testid="original-price">{product ? won(product.price) : '-'}</span>
+        {product?.description && <p className="muted">{product.description}</p>}
+        <div className="purchase">
+          <div className="price-line">
+            정가 <span data-testid="original-price">{product ? won(product.price) : '-'}</span>
+          </div>
+          <div className="price-line strong">
+            결제 금액 <span data-testid="final-price" className={product && finalPrice === 0 ? 'price-warning' : undefined}>{product ? won(finalPrice) : '-'}</span>
+          </div>
+          <div className="coupon">
+            <label htmlFor="coupon">쿠폰 코드</label>
+            <div className="coupon-controls">
+              <input id="coupon" value={coupon} onChange={(e) => setCoupon(e.target.value)} placeholder="WELCOME10" aria-invalid={couponInvalid} />
+              <button className="primary" onClick={applyCoupon}>쿠폰 적용</button>
+            </div>
+            <div data-testid="coupon-message" className={couponInvalid ? 'coupon-error' : 'coupon-status'} role="status">{couponMsg}</div>
+          </div>
+          <button className="primary product-cart" data-testid="add-to-cart" onClick={addToCart}>장바구니 담기</button>
         </div>
-        <div className="price-line strong">
-          결제 금액 <span data-testid="final-price">{product ? won(finalPrice) : '-'}</span>
-        </div>
-        <button className="primary" data-testid="add-to-cart" onClick={addToCart}>장바구니 담기</button>
-
-        <div className="coupon">
-          <label htmlFor="coupon">쿠폰 코드</label>
-          <input id="coupon" value={coupon} onChange={(e) => setCoupon(e.target.value)} placeholder="WELCOME10" />
-          <button onClick={applyCoupon}>쿠폰 적용</button>
-          <div data-testid="coupon-message" className="muted">{couponMsg}</div>
-        </div>
+        {document.querySelector('[data-br-open]') && (
+          <button type="button" data-br-widget="" className="linklike product-report" onClick={openReportWidget}>결제 금액에 문제 신고</button>
+        )}
+        </section>
       </div>
-    </div>
+    </>
   );
 }
