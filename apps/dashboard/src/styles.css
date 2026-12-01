@@ -374,3 +374,18 @@ button.step-action, button.step-action:hover:not(:disabled) { display: block; wi
 .verdict-summary .run-evidence-reason { margin: 7px 0 0; }
 .run-evidence-table th:last-child, .run-evidence-table td:last-child { width: 18%; }
 .evidence-details > summary { font-size: 13px; font-weight: 600; color: var(--text-2); }
+
+/* 버그 리포트 상세 화면 (IncidentDetail) 전용 스타일 */
+.head { padding: 22px 24px; }
+.head h2 { margin: 8px 0 6px; font-size: 22px; line-height: 1.35; }
+.ai-btn { flex-shrink: 0; padding: 9px 16px; border: none; border-radius: 999px; color: #fff; font-weight: 600; background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%); box-shadow: 0 2px 8px rgba(91, 92, 255, 0.28); }
+.ai-btn:hover:not(:disabled) { background: linear-gradient(135deg, #4562ea 0%, #6f3ff5 100%); box-shadow: 0 4px 14px rgba(91, 92, 255, 0.36); }
+.ai-btn:disabled { opacity: 1; cursor: default; }
+.ai-btn.busy { background: linear-gradient(135deg, #8ea0f7 0%, #ab92fb 100%); box-shadow: none; }
+.spinner { width: 13px; height: 13px; border: 2px solid rgba(255, 255, 255, 0.45); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.doc-layout { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; }
+.doc-side .sticky { position: sticky; top: 72px; }
+@media (max-width: 1100px) { .doc-layout { grid-template-columns: 1fr; } .doc-side .sticky { position: static; } }
+.sec-title .num { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; background: var(--text); color: #fff; font-size: 13px; }
+ol.steps li { cursor: pointer; }
