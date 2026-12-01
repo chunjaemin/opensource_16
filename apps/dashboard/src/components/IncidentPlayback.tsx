@@ -1,5 +1,5 @@
-import type { RREvent } from '@br/core';
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
+import { clipForReplay, type RREvent } from '@br/core';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fmtTime } from '../api';
 import Player, { type PlayerHandle } from './Player';
@@ -11,6 +11,8 @@ export interface IncidentPlaybackHandle {
 }
 
 type Seek = { timestamp: number; play: boolean };
+const REPLAY_BEFORE_MS = 60_000;
+const REPLAY_AFTER_MS = 10_000;
 
 const IncidentPlayback = forwardRef<IncidentPlaybackHandle, {
   incidentId: string;
@@ -20,8 +22,9 @@ const IncidentPlayback = forwardRef<IncidentPlaybackHandle, {
   replayId?: string;
   initialView: 'original' | 'replay';
   anchorTs: number;
+  reportedAt?: number;
   windowStart: number;
-}>(function IncidentPlayback({ incidentId, returnTo, originalId, originalLabel, replayId, initialView, anchorTs, windowStart }, ref) {
+}>(function IncidentPlayback({ incidentId, returnTo, originalId, originalLabel, replayId, initialView, anchorTs, reportedAt, windowStart }, ref) {
   const [view, setView] = useState(initialView);
   const player = useRef<PlayerHandle>(null);
   const replayButton = useRef<HTMLButtonElement>(null);
@@ -59,12 +62,13 @@ const IncidentPlayback = forwardRef<IncidentPlaybackHandle, {
         <button ref={replayButton} type="button" aria-pressed={!original} onClick={() => select('replay')}>최근 자동 재실행</button>
       </div>
       <p className="recording-context muted small">
-        {original ? '문제가 수집된 원본 세션입니다.' : '최근 자동 재현 실행에서 기록한 화면입니다.'}
+        {original ? '원본 세션에서 문제 발생 전후를 보여줍니다.' : '최근 자동 재현 실행에서 기록한 화면입니다.'}
       </p>
       {activeId ? (
         <Recording key={`${view}:${activeId}`}
           id={activeId} player={player}
-          anchorTs={original ? anchorTs : undefined} windowStart={original ? windowStart : undefined}
+          anchorTs={original ? anchorTs : undefined} reportedAt={original ? reportedAt : undefined}
+          windowStart={original ? windowStart : undefined}
           onReady={() => {
             const seek = pending.current;
             if (original && seek && player.current?.gotoTs(seek.timestamp, seek.play)) pending.current = null;
@@ -74,22 +78,29 @@ const IncidentPlayback = forwardRef<IncidentPlaybackHandle, {
   );
 });
 
-function Recording({ id, player, anchorTs, windowStart, onReady }: {
+function Recording({ id, player, anchorTs, reportedAt, windowStart, onReady }: {
   id: string;
   player: RefObject<PlayerHandle>;
   anchorTs?: number;
+  reportedAt?: number;
   windowStart?: number;
   onReady: () => void;
 }) {
-  const [events, setEvents] = useState<RREvent[] | null>(null);
+  const [recording, setRecording] = useState<RREvent[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const events = useMemo(() => {
+    if (!recording || anchorTs === undefined) return recording;
+    const from = Math.min(windowStart ?? anchorTs, anchorTs - REPLAY_BEFORE_MS);
+    const to = Math.max(anchorTs, reportedAt ?? anchorTs) + REPLAY_AFTER_MS;
+    return clipForReplay(recording, from, to);
+  }, [recording, anchorTs, reportedAt, windowStart]);
   const { entries, currentId, onTimeChange } = useReplayTimeline(events, anchorTs);
 
   useEffect(() => {
     let active = true;
     api.events(id).then(
-      (recording) => { if (active) setEvents(recording); },
+      (events) => { if (active) setRecording(events); },
       () => { if (active) setFailed(true); },
     );
     return () => { active = false; };
@@ -101,7 +112,9 @@ function Recording({ id, player, anchorTs, windowStart, onReady }: {
 
   return (
     <>
-      <p className="recording-time small muted">녹화 시작 <time dateTime={new Date(events[0].timestamp).toISOString()}>{fmtTime(events[0].timestamp)}</time></p>
+      <p className="recording-time small muted">{anchorTs === undefined ? '녹화 시작' : '구간 시작'}{' '}
+        <time dateTime={new Date(events[0].timestamp).toISOString()}>{fmtTime(events[0].timestamp)}</time>
+      </p>
       <Player ref={player} events={events} initialTs={anchorTs} skipInactive={false}
         onTimeChange={onTimeChange} onReady={onReady} />
       {anchorTs !== undefined && windowStart !== undefined && (

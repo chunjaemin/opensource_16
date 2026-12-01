@@ -31,7 +31,13 @@ type Hint = {
   css?: string;
 };
 
+type EventBatch = { sessionId: string; userId: string | null; events: unknown[] };
+
 const WIDGET_ATTR = 'data-br-widget';
+/** 이만큼 사용자 행동이 없으면 다음 행동부터 새 세션 */
+const IDLE_MS = 30 * 60_000;
+/** 전체 화면 스냅숏을 다시 찍는 간격 (행동이 있을 때만 찍힌다) */
+const CHECKOUT_MS = 5 * 60_000;
 let started = false;
 
 export function initRecorder(opts: RecorderOptions = {}) {
@@ -42,11 +48,16 @@ export function initRecorder(opts: RecorderOptions = {}) {
   const replayRunId: string | undefined = (window as any).__BR_REPLAY__;
   const source = replayRunId ? 'replay' : (opts.source ?? ((window as any).__BR_SOURCE__ || 'user'));
   const sessionKey = 'br_session';
-  let sessionId = sessionStorage.getItem(sessionKey);
-  if (!sessionId) {
-    sessionId = (crypto.randomUUID?.() ?? String(Math.random()).slice(2)).replace(/-/g, '').slice(0, 16);
-    sessionStorage.setItem(sessionKey, sessionId);
-  }
+  const activityKey = 'br_last_activity';
+  const newSessionId = () => (crypto.randomUUID?.() ?? String(Math.random()).slice(2)).replace(/-/g, '').slice(0, 16);
+  // 같은 탭이라도 오래 쉬었다 돌아오면 새 세션 (새로고침해도 마지막 활동 시각은 남는다)
+  const idleSince = Date.now() - Number(sessionStorage.getItem(activityKey) || 0);
+  const previousSessionId = sessionStorage.getItem(sessionKey);
+  let sessionId = !previousSessionId || (!replayRunId && idleSince > IDLE_MS) ? newSessionId() : previousSessionId;
+  sessionStorage.setItem(sessionKey, sessionId);
+  let lastActivity = Date.now();
+  let lastStoredActivity = lastActivity;
+  sessionStorage.setItem(activityKey, String(lastActivity));
 
   // 로그인 사용자 ID: identifyUser()로 설정. 새로고침해도 같은 탭이면 유지된다
   const userKey = 'br_user';
@@ -54,24 +65,73 @@ export function initRecorder(opts: RecorderOptions = {}) {
 
   const originalFetch = window.fetch.bind(window);
   let buffer: unknown[] = [];
+  /** 전송에 실패한 묶음. 세션이 바뀌어도 원래 세션으로 다시 보낸다 */
+  let retry: EventBatch[] = [];
+  let sendQueue: Promise<boolean> | undefined;
 
-  async function flush() {
-    if (!buffer.length) return true;
-    const events = buffer;
-    buffer = [];
+  async function send(batch: EventBatch) {
     try {
       const response = await originalFetch(`${endpoint}/br/collect`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId, source, runId: replayRunId, userId, events, userAgent: navigator.userAgent }),
+        body: JSON.stringify({ ...batch, source, runId: replayRunId, userAgent: navigator.userAgent }),
         keepalive: true,
       });
-      if (response.ok) return true;
+      return response.ok;
     } catch {
-      // 연결이 돌아오면 다음 전송에서 함께 보낸다.
+      return false;
     }
-    buffer = events.concat(buffer);
-    return false;
+  }
+
+  function flush(): Promise<boolean> {
+    const batch: EventBatch | undefined = buffer.length ? { sessionId, userId, events: buffer } : undefined;
+    if (!batch && !retry.length) return sendQueue ?? Promise.resolve(true);
+    buffer = [];
+
+    const drain = async () => {
+      const batches = retry;
+      retry = [];
+      if (batch) batches.push(batch);
+
+      // 같은 세션의 새 이벤트가 재전송 대기 중인 앞선 이벤트를 추월하지 않게 한다.
+      const blocked = new Set<string>();
+      let delivered = true;
+      for (const pending of batches) {
+        if (blocked.has(pending.sessionId) || !await send(pending)) {
+          blocked.add(pending.sessionId);
+          retry.push(pending);
+          if (!batch || pending === batch) delivered = false;
+        }
+      }
+      return delivered;
+    };
+    const task = sendQueue ? sendQueue.then(drain) : drain();
+    sendQueue = task;
+    void task.then(() => { if (sendQueue === task) sendQueue = undefined; });
+    return task;
+  }
+
+  // ---------- 쉬었다 돌아오면 새 세션 ----------
+  /** 지금까지의 기록을 이전 세션으로 보내고, 새 세션을 전체 화면 스냅숏부터 시작한다 */
+  function rotateSession() {
+    void flush();
+    sessionId = newSessionId();
+    sessionStorage.setItem(sessionKey, sessionId);
+    record.takeFullSnapshot(true);
+    custom('br:nav', { kind: 'load', url: location.href });
+  }
+  const onActivity = () => {
+    const now = Date.now();
+    if (!replayRunId && now - lastActivity > IDLE_MS) rotateSession();
+    if (now - lastStoredActivity > 1000) {
+      sessionStorage.setItem(activityKey, String(now));
+      lastStoredActivity = now;
+    }
+    lastActivity = now;
+  };
+  // record()보다 먼저, window 캡처 단계에 등록해야 돌아온 첫 행동이 새 세션에 기록된다
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const) {
+    window.addEventListener(type, onActivity, { capture: true, passive: true });
   }
 
   const shapeMask = (v: string) => v.replace(/[A-Za-z]/g, 'x').replace(/[0-9]/g, '0').replace(/[가-힣]/g, '가');
@@ -80,6 +140,8 @@ export function initRecorder(opts: RecorderOptions = {}) {
     emit(e) {
       buffer.push(e);
     },
+    // 주기적으로 전체 화면을 다시 찍어 두면 리플레이를 중간부터 잘라 재생할 수 있다
+    checkoutEveryNms: CHECKOUT_MS,
     maskInputOptions: { password: true },
     maskInputFn: (text, el) => {
       const m = el?.closest?.('[data-mask]')?.getAttribute('data-mask');
@@ -259,7 +321,13 @@ export function initRecorder(opts: RecorderOptions = {}) {
     void flush();
   }
 
-  (window as any).__bugReplay = { sessionId, flush, identify };
+  (window as any).__bugReplay = {
+    get sessionId() {
+      return sessionId;
+    },
+    flush,
+    identify,
+  };
 }
 
 /**

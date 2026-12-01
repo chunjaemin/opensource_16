@@ -79,7 +79,7 @@ function IncidentPage({ id }: { id: string }) {
           <IncidentPlayback ref={playback} incidentId={id} returnTo={returnTo}
             originalId={incident.sessionId} originalLabel={incident.kind === 'report' ? '신고 당시' : '발생 당시'}
             replayId={latestRun?.replaySessionId} initialView={state?.playback === 'replay' ? 'replay' : 'original'}
-            anchorTs={incident.anchorTs} windowStart={plan.windowStart} />
+            anchorTs={incident.anchorTs} reportedAt={incident.reportedAt} windowStart={plan.windowStart} />
           <WhatSeen data={data} onJump={jump} />
         </div>
 

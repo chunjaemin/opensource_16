@@ -174,6 +174,42 @@ export function settleAnchor(events: RREvent[], ts: number, maxMs = 1500): numbe
   return anchor;
 }
 
+/**
+ * 리플레이용으로 세션 기록의 [from, to] 구간만 남긴다.
+ *
+ * rrweb 기록은 영상이 아니라 "전체 화면 스냅숏 + 그 뒤의 변경분"이라, from 시점의 화면을 그리려면
+ * 그 이전의 마지막 스냅숏부터 변경분을 모두 적용해야 한다. 그래서 그 기록은 남기되 시각을 전부
+ * from으로 당겨, 재생을 시작하는 순간 한꺼번에 적용되게 한다 (재생 바에는 [from, to]만 보인다).
+ * 구간 이전의 커스텀 이벤트(행동·오류 표시)는 화면과 무관하므로 버린다.
+ */
+export function clipForReplay<T extends { type: number; timestamp: number }>(events: T[], from: number, to: number): T[] {
+  const sliced = sliceFromSnapshot(events, from, to);
+  const head = sliced[0]?.timestamp;
+  if (head === undefined || head >= from) return sliced;
+  return sliced.flatMap((e) => {
+    if (e.timestamp >= from) return [e];
+    if (e.type === EventType.Custom) return [];
+    return [{ ...e, timestamp: from }];
+  });
+}
+
+/** from 이전의 마지막 Meta(페이지 로드 또는 주기적 스냅숏)부터 to까지. 그런 지점이 없으면 처음부터 */
+function sliceFromSnapshot<T extends { type: number; timestamp: number }>(events: T[], from: number, to: number): T[] {
+  let start = 0;
+  for (let i = 0; i < events.length; i++) {
+    if (events[i].timestamp > from) break;
+    if (events[i].type === EventType.Meta) start = i;
+  }
+  let end = events.length;
+  for (let i = start; i < events.length; i++) {
+    if (events[i].timestamp > to) {
+      end = i;
+      break;
+    }
+  }
+  return events.slice(start, Math.max(end, Math.min(start + 2, events.length)));
+}
+
 /** AI 없이 고르는 후보: 의심 강도 순, 같으면 최근 순 */
 export function ruleCandidates(entries: TimelineEntry[], limit = 3): TimelineEntry[] {
   return entries
