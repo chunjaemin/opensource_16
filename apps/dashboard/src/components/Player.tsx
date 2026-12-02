@@ -80,7 +80,7 @@ const Player = forwardRef<PlayerHandle, {
         const time = (detail as { payload?: unknown } | null)?.payload;
         if (typeof time === 'number' && Number.isFinite(time)) callbacks.current.onTimeChange?.(start + time);
       });
-      if (initial > start) p.goto(initial - start, false);
+      if (initial > start) p.goto(initial - start + 1, false);
       callbacks.current.onTimeChange?.(initial);
       callbacks.current.onReady?.();
       return () => {

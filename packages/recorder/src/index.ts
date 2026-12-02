@@ -327,6 +327,11 @@ export function initRecorder(opts: RecorderOptions = {}) {
     },
     flush,
     identify,
+    markReplayEvidence: replayRunId ? () => {
+      const timestamp = Date.now();
+      custom('br:evidence', {});
+      return timestamp;
+    } : undefined,
   };
 }
 

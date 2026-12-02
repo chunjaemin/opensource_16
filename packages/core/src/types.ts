@@ -291,6 +291,10 @@ export interface RunResult {
   observed: Signal[];
   matchedSignal?: Signal;
   stateDiff?: { key: string; expected: string; actual: string | null; match: boolean }[];
+  /** 실행 당시의 판정 기준. 오래된 실행에는 이 필드가 없을 수 있다. */
+  basis?: { anchorTs: number; signals: Signal[] };
+  /** 화면 값을 비교한 자동 재실행 영상의 시각 */
+  replayEvidenceTs?: number;
   replaySessionId?: string;
 }
 

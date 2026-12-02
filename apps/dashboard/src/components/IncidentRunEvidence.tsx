@@ -65,23 +65,32 @@ function SignalEvidence({ original, observed }: { original: Signal[]; observed: 
   );
 }
 
-export default function IncidentRunEvidence({ incidentId, returnTo, latestRun, runs, originalSignals, onShowReplay }: {
+export default function IncidentRunEvidence({ incidentId, returnTo, latestRun, runs, currentAnchorTs, onShowOriginal, onShowReplay }: {
   incidentId: string;
   returnTo: string;
   latestRun: RunResult;
   runs: RunResult[];
-  originalSignals: Signal[];
-  onShowReplay: () => void;
+  currentAnchorTs: number;
+  onShowOriginal: (timestamp: number) => void;
+  onShowReplay: (timestamp?: number) => void;
 }) {
   const failedStep = latestRun.steps.find((step) => !step.ok);
   const earlierRuns = runs.slice(0, -1).reverse();
+  const originalSignals = latestRun.basis?.signals ?? [];
+  const originalTs = latestRun.basis?.anchorTs;
+  const replayTs = latestRun.replaySessionId ? latestRun.replayEvidenceTs : undefined;
+  const outdated = originalTs !== undefined && originalTs !== currentAnchorTs;
 
   return (
     <section className="panel run-evidence" aria-labelledby="run-evidence-heading">
       <div className="run-evidence-heading">
         <h3 id="run-evidence-heading">재현 결과</h3>
-        {latestRun.replaySessionId && <button className="text-button" type="button" onClick={onShowReplay}>재실행 영상 보기</button>}
+        {latestRun.replaySessionId && <button className="text-button" type="button" onClick={() => onShowReplay()}>재실행 영상 보기</button>}
       </div>
+      {outdated && (
+        <p className="callout small">이전 문제 시점 기준으로 실행했습니다. 변경한 시점을 확인하려면 재현을 다시 실행하세요.</p>
+      )}
+      <p className="small muted">{originalTs !== undefined ? `실행 당시 문제 시점 · ${fmtTime(originalTs)}` : '이전 실행의 문제 시점은 기록되지 않았습니다.'}</p>
       <div className="verdict-summary">
         <strong className={`incident-verdict ${latestRun.verdict}`}>{VERDICT_LABEL[latestRun.verdict]}</strong>
         <p className="run-evidence-reason">{explainResult(latestRun, originalSignals)}</p>
@@ -96,8 +105,20 @@ export default function IncidentRunEvidence({ incidentId, returnTo, latestRun, r
             {latestRun.stateDiff.map((row) => (
               <tr key={row.key}>
                 <th scope="row">{fieldLabel(row.key)}</th>
-                <td>{displayValue(row.expected)}</td>
-                <td>{displayValue(row.actual)}</td>
+                <td>
+                  {displayValue(row.expected)}
+                  {originalTs !== undefined && (
+                    <button type="button" className="text-button evidence-seek" aria-label={`${fieldLabel(row.key)} 원본 근거 보기`}
+                      onClick={() => onShowOriginal(originalTs)}>원본 근거 보기</button>
+                  )}
+                </td>
+                <td>
+                  {displayValue(row.actual)}
+                  {replayTs !== undefined && (
+                    <button type="button" className="text-button evidence-seek" aria-label={`${fieldLabel(row.key)} 재실행 근거 보기`}
+                      onClick={() => onShowReplay(replayTs)}>재실행 근거 보기</button>
+                  )}
+                </td>
                 <td className={row.match ? 'ok' : 'warn'}>{row.match ? '일치' : '불일치'}</td>
               </tr>
             ))}
@@ -130,6 +151,7 @@ export default function IncidentRunEvidence({ incidentId, returnTo, latestRun, r
               <li key={run.id}>
                 <span><strong>{VERDICT_LABEL[run.verdict]}</strong> · {MODE_LABEL[run.mode]}</span>
                 <span className="small">{fmtTime(run.startedAt)} · {(run.durationMs / 1000).toFixed(1)}초</span>
+                {run.basis && run.basis.anchorTs !== currentAnchorTs && <span className="small muted">이전 문제 시점 기준</span>}
                 {run.replaySessionId && (
                   <Link to={`/sessions/${encodeURIComponent(run.replaySessionId)}`} state={{ incidentId, returnTo }}>재실행 영상 보기</Link>
                 )}

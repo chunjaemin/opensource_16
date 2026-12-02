@@ -83,7 +83,9 @@ function IncidentPage({ id }: { id: string }) {
           <WhatHappened data={data} onJump={jump} onDone={reload} />
           {latestRun ? (
             <IncidentRunEvidence incidentId={id} returnTo={returnTo} latestRun={latestRun} runs={runs}
-              originalSignals={plan.signals} onShowReplay={() => playback.current?.showReplay()} />
+              currentAnchorTs={incident.anchorTs}
+              onShowOriginal={(timestamp) => playback.current?.showOriginalEvidence(timestamp)}
+              onShowReplay={(timestamp) => playback.current?.showReplay(timestamp)} />
           ) : (
             <section className="panel run-evidence">
               <h3>재현 결과</h3>
