@@ -103,3 +103,42 @@ div[data-br-widget] { right: max(20px, calc((100vw - 1128px) / 2)) !important; }
 [data-br-status]:not(:empty) { margin-bottom: 9px; background: #14243e; color: #fff; border-radius: 8px; padding: 9px 12px; font-size: 13px; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+
+/* 장바구니 관리 */
+.cart:hover { color: var(--blue); }
+.cart-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 330px); gap: 32px; align-items: start; }
+.cart-item { display: grid; grid-template-columns: 100px minmax(0, 1fr) auto; gap: 18px; align-items: center; border-top: 1px solid var(--line); padding: 20px 0; }
+.cart-item:last-child { border-bottom: 1px solid var(--line); }
+.cart-controls { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+.cart-controls button:not(.linklike) { background: white; border: 1px solid var(--line); border-radius: 7px; min-width: 34px; min-height: 34px; }
+.cart-controls button:disabled { opacity: .45; cursor: not-allowed; }
+.cart-summary { border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+.cart-summary h2 { margin: 0 0 16px; font-size: 19px; }
+.cart-summary .price-line { padding-left: 0; padding-right: 0; }
+@media (max-width: 720px) {
+  .cart-layout { grid-template-columns: minmax(0, 1fr); }
+  .cart-item { grid-template-columns: 72px minmax(0, 1fr); }
+  .cart-item > strong { grid-column: 2; }
+}
+
+/* 배송 안내 모달 — 신고 위젯(z-index: 99999)은 오버레이보다 위에 유지한다. */
+.delivery-trigger { display: block; margin: 20px 12px 0; }
+.delivery-overlay { position: fixed; inset: 0; z-index: 1000; background: transparent; pointer-events: auto; }
+.delivery-overlay.is-open { background: rgb(15 26 47 / .43); }
+.delivery-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1001; width: min(460px, calc(100% - 32px)); max-height: calc(100vh - 32px); overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 24px; box-shadow: 0 12px 40px rgb(15 26 47 / .18); }
+.delivery-modal-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.delivery-modal-heading h2 { margin: 0; font-size: 22px; }
+.delivery-close { border: 0; background: none; color: var(--muted); font-size: 28px; line-height: 1; padding: 8px; }
+.delivery-modal > button.primary { width: 100%; margin-top: 12px; }
+
+/* 데모 주문 및 주문 내역 */
+.checkout-link { display: block; text-align: center; padding: 11px 16px; margin-top: 14px; border-radius: 9px; background: var(--blue); color: #fff; font-size: 14px; font-weight: 700; }
+.checkout-link:hover { background: #0058dc; }
+.checkout-submit { width: 100%; margin-top: 14px; }
+.checkout-submit:disabled { opacity: .5; cursor: not-allowed; }
+.checkout-details { margin-top: 24px; padding: 20px; border: 1px solid var(--line); border-radius: 12px; }
+.checkout-details h2 { font-size: 19px; margin-top: 0; }
+.order-list { margin: 12px 0 24px; }
+.order-row { display: grid; grid-template-columns: minmax(90px, .5fr) minmax(0, 1fr) auto; gap: 20px; align-items: center; padding: 16px; border: 1px solid var(--line); border-radius: 9px; margin-top: 10px; }
+.order-row p { margin: 5px 0; }
+@media (max-width: 720px) { .order-row { grid-template-columns: 1fr; gap: 6px; } .shop-top { flex-wrap: wrap; gap: 12px; padding: 12px 0; } .shop-account { margin-left: 0; flex-wrap: wrap; } }

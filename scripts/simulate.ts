@@ -3,7 +3,7 @@
  * (마우스 배회, 타이핑 지연, 오타 수정, 불필요한 클릭 등 노이즈 포함)
  * 이렇게 만들어진 세션은 실제 사용자 세션과 똑같이 Recorder로 수집된다.
  *
- * 사용법: pnpm simulate [--count 5] [--scenario all|login|search|cart|coupon] [--headed]
+ * 사용법: pnpm simulate [--count 5] [--scenario all|login|search|cart|coupon|cart-count|search-race|modal-overlay|duplicate-order] [--headed]
  * 사전 조건: pnpm dev 실행 중
  */
 import { chromium, type Page } from 'playwright';
@@ -106,6 +106,162 @@ const scenarios: Record<string, (page: Page) => Promise<boolean>> = {
     await page.waitForTimeout(800);
     return true;
   },
+
+  /** 버그 5: 삭제 후 상단 장바구니 수량과 실제 수량 불일치 → 사용자 신고 */
+  async 'cart-count'(page) {
+    // 기존 재현 실행기와 동일한 격리 방식. 로컬 데모 장바구니만 초기화한다.
+    const reset = await page.request.post(new URL('/api/__reset', BASE).toString());
+    if (!reset.ok()) throw new Error('데모 장바구니 초기화 실패');
+    await page.goto(BASE);
+    await page.locator('.card').first().click();
+    await page.getByTestId('original-price').filter({ hasNotText: '-' }).waitFor();
+    const add = page.getByTestId('add-to-cart');
+    const header = page.getByTestId('cart-count');
+    await add.click();
+    await header.filter({ hasText: /^장바구니 1$/ }).waitFor();
+    await pause(page, 250, 500);
+    await add.click();
+    await header.filter({ hasText: /^장바구니 2$/ }).waitFor();
+    await header.click();
+    const total = page.getByTestId('cart-total-qty');
+    await total.filter({ hasText: /^2개$/ }).waitFor();
+    await pause(page, 300, 700);
+    await page.getByRole('button', { name: '삭제', exact: true }).click();
+    await total.filter({ hasText: /^0개$/ }).waitFor();
+    // 실제 목록/금액은 정상이고 상단 수량만 이전 값을 유지해야 성공이다.
+    const stale = (await header.innerText()).trim() === '장바구니 2';
+    const empty = await page.locator('[data-testid^="cart-item-"]').count() === 0;
+    const zeroPrice = (await page.getByTestId('cart-total-price').innerText()).trim() === '0원';
+    if (!stale || !empty || !zeroPrice) return false;
+    await pause(page, 400, 800);
+    await page.getByRole('button', { name: '🐞 문제 신고' }).click();
+    await page.getByPlaceholder('어떤 문제가 있었나요?').fill('상품을 삭제했는데 장바구니 상단 수량은 2개이고 실제 상품 수량은 0개예요.');
+    await page.getByRole('button', { name: '신고 보내기', exact: true }).click();
+    await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor();
+    return true;
+  },
+
+  /** 버그 6: 늦은 이전 검색 응답이 최신 검색 결과를 덮어씀 → 사용자 신고 */
+  async 'search-race'(page) {
+    await page.goto(BASE);
+    await page.getByRole('link', { name: '검색', exact: true }).click();
+    const input = page.getByLabel('검색어');
+    const submit = page.getByRole('button', { name: '검색', exact: true });
+    const cards = page.locator('.card');
+    await input.fill('데님');
+    // 첫 요청이 실제로 전송된 뒤 두 번째 요청을 보낸다.
+    await Promise.all([
+      page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return url.pathname === '/api/search' && url.searchParams.get('q') === '데님';
+      }),
+      submit.click(),
+    ]);
+    await input.fill('니트');
+    await submit.click();
+    // 최신 결과가 먼저 표시되고, 그 다음 이전 결과로 덮이는지 확인한다.
+    await cards.filter({ hasText: '울 니트 스웨터' }).waitFor({ timeout: 5000 });
+    await cards.filter({ hasText: '와이드 데님 팬츠' }).waitFor({ timeout: 7000 });
+    const stale = (await input.inputValue()) === '니트'
+      && await cards.count() === 1
+      && await cards.filter({ hasText: '와이드 데님 팬츠' }).count() === 1;
+    if (!stale) return false;
+    await page.getByRole('button', { name: '🐞 문제 신고' }).click();
+    await page.getByPlaceholder('어떤 문제가 있었나요?').fill('니트를 검색했는데 잠시 뒤 이전 검색 결과인 데님 상품으로 바뀌어요.');
+    await page.getByRole('button', { name: '신고 보내기', exact: true }).click();
+    await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor();
+    return true;
+  },
+
+  /** 버그 7: 배송 안내 X 버튼으로 닫은 후 투명 오버레이가 클릭을 가로챔 */
+  async 'modal-overlay'(page) {
+    await page.goto(BASE);
+    await page.locator('.card').first().click();
+    await page.getByTestId('original-price').filter({ hasNotText: '-' }).waitFor();
+    const trigger = page.getByRole('button', { name: '배송 안내', exact: true });
+    const dialog = page.getByRole('dialog', { name: '배송 안내', exact: true });
+    const overlay = page.getByTestId('delivery-overlay');
+    const add = page.getByTestId('add-to-cart');
+    // 정상 닫기 경로를 먼저 확인한다.
+    await trigger.click();
+    await dialog.waitFor();
+    await dialog.getByRole('button', { name: '확인', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await overlay.waitFor({ state: 'detached' });
+    await add.click({ trial: true });
+    // X 닫기 경로에서는 모달만 사라지고 오버레이가 남는다.
+    await trigger.click();
+    await dialog.getByRole('button', { name: '배송 안내 닫기' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await overlay.waitFor({ state: 'visible' });
+    await add.scrollIntoViewIfNeeded();
+    const rect = await add.boundingBox();
+    if (!rect) return false;
+    const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    const intercepted = await page.evaluate(({ x, y }) => {
+      const target = document.elementFromPoint(x, y);
+      return target?.getAttribute('data-testid') === 'delivery-overlay'
+        && getComputedStyle(target).backgroundColor === 'rgba(0, 0, 0, 0)';
+    }, point);
+    if (!intercepted) return false;
+    const header = page.getByTestId('cart-count');
+    const before = await header.innerText();
+    let cartRequested = false;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/cart') cartRequested = true;
+    });
+    // 실제 마우스 클릭으로 가로채기를 기록한다. force click을 사용하지 않는다.
+    await page.mouse.click(point.x, point.y);
+    await pause(page, 500, 800);
+    if (cartRequested || (await header.innerText()) !== before) return false;
+    await page.getByRole('button', { name: '🐞 문제 신고' }).click();
+    await page.getByPlaceholder('어떤 문제가 있었나요?').fill('배송 안내 모달을 X로 닫은 뒤 장바구니 담기 버튼을 눌러도 반응이 없어요.');
+    await page.getByRole('button', { name: '신고 보내기', exact: true }).click();
+    await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor();
+    return true;
+  },
+
+  /** 버그 8: 같은 결제 시도의 연속 클릭으로 주문 2건 생성 → 사용자 신고 */
+  async 'duplicate-order'(page) {
+    const reset = await page.request.post(new URL('/api/__reset', BASE).toString());
+    if (!reset.ok()) throw new Error('데모 상태 초기화 실패');
+    await page.goto(BASE);
+    await page.locator('.card').first().click();
+    await page.getByTestId('original-price').filter({ hasNotText: '-' }).waitFor();
+    await page.getByTestId('add-to-cart').click();
+    await page.getByTestId('cart-count').filter({ hasText: /^장바구니 1$/ }).click();
+    await page.getByRole('link', { name: '주문 페이지로 이동', exact: true }).click();
+    await page.getByTestId('checkout-total').filter({ hasText: /^29,000원$/ }).waitFor();
+    const submit = page.getByTestId('place-order');
+    const isOrder = (request: import('playwright').Request) =>
+      request.method() === 'POST' && new URL(request.url()).pathname === '/api/orders';
+    const responses: import('playwright').Response[] = [];
+    page.on('response', (response) => { if (isOrder(response.request())) responses.push(response); });
+    const [first] = await Promise.all([page.waitForRequest(isOrder), submit.click()]);
+    const [second] = await Promise.all([page.waitForRequest(isOrder), submit.click()]);
+    const token = first.postDataJSON().checkoutId;
+    if (!token || token !== second.postDataJSON().checkoutId) return false;
+    // 두 요청 모두 성공 응답을 받고 주문 처리가 끝날 때까지 기다린다.
+    await page.getByTestId('place-order').filter({ hasText: '주문하기' }).waitFor();
+    await page.getByRole('status').filter({ hasText: '주문 처리 완료' }).waitFor({ timeout: 8000 });
+    if (responses.length !== 2 || responses.some((r) => r.status() !== 201)) return false;
+    const read = await page.request.get(new URL('/api/orders', BASE).toString());
+    if (!read.ok()) return false;
+    const orders = await read.json() as { id: string; checkoutId: string; items: { productId: number; qty: number }[]; total: number }[];
+    if (orders.length !== 2 || orders[0].id === orders[1].id ||
+        !orders.every((o) => o.checkoutId === token && o.total === 29000 && o.items.length === 1 && o.items[0].productId === 1 && o.items[0].qty === 1)) return false;
+    await page.getByRole('link', { name: '주문 내역 확인', exact: true }).click();
+    await page.getByTestId('order-count').filter({ hasText: /^2건$/ }).waitFor();
+    const rows = page.locator('[data-testid^="order-row-"]');
+    if (await rows.count() !== 2 || await rows.filter({ hasText: '베이직 셔츠 × 1개' }).count() !== 2 ||
+        (await page.getByTestId('orders-total').innerText()).trim() !== '58,000원') return false;
+    await page.getByRole('button', { name: '🐞 문제 신고' }).click();
+    await page.getByPlaceholder('어떤 문제가 있었나요?').fill('주문하기 버튼을 연속 클릭했더니 같은 상품의 주문이 2건 중복 생성됐어요.');
+    await page.getByRole('button', { name: '신고 보내기', exact: true }).click();
+    await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor();
+    return true;
+  },
+
 };
 
 async function main() {
