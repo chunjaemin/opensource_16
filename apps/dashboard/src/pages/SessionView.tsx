@@ -82,7 +82,7 @@ function SessionPage({ id }: { id: string }) {
             )}
           </section>
           <ReplayTimeline entries={entries} currentId={currentId} startedAt={events[0]?.timestamp ?? session.startedAt}
-            onSeek={(ts) => player.current?.gotoTs(ts)} />
+            onSeek={(ts, afterEvent) => player.current?.gotoTs(ts, false, afterEvent)} />
         </div>
       </div>
     </div>

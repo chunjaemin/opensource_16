@@ -121,11 +121,11 @@ function Recording({ id, player, anchorTs, reportedAt, windowStart, onReady }: {
         <div className="replay-bar">
           <button className="ghost" onClick={() => player.current?.gotoTs(windowStart, true)}>재현 구간 처음부터</button>
           <button className="ghost" onClick={() => player.current?.gotoTs(anchorTs - 3000, true)}>문제 3초 전부터</button>
-          <button className="text-button" onClick={() => player.current?.gotoTs(anchorTs)}>문제 발생 시점</button>
+          <button className="text-button" onClick={() => player.current?.gotoTs(anchorTs, false, true)}>문제 발생 시점</button>
         </div>
       )}
       <ReplayTimeline entries={entries} currentId={currentId} startedAt={events[0].timestamp}
-        onSeek={(ts) => player.current?.gotoTs(ts)} />
+        onSeek={(ts, afterEvent) => player.current?.gotoTs(ts, false, afterEvent)} />
     </>
   );
 }

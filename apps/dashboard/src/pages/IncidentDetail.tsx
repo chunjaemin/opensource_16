@@ -203,6 +203,7 @@ function WhatHappened({ data, onJump, onDone }: { data: IncidentDetailData; onJu
   const { incident, plan } = data;
   const loc = incident.locate;
   const [busy, setBusy] = useState(false);
+  const [anchorFeedback, setAnchorFeedback] = useState<{ timestamp: number } | { error: string }>();
   const reportTs = incident.reportedAt ?? incident.anchorTs;
   const chosen = loc?.candidates?.find((c) => c.ts === loc.chosenTs);
   const others = loc?.candidates?.filter((c) => c !== chosen && c.ts !== loc.chosenTs) ?? [];
@@ -210,9 +211,18 @@ function WhatHappened({ data, onJump, onDone }: { data: IncidentDetailData; onJu
     const s = Math.round((reportTs - ts) / 1000);
     return s <= 0 ? '신고 시점' : `신고 ${s}초 전`;
   };
-  const act = (p: Promise<unknown>) => {
+  const setAnchor = async (selection: { ts: number } | { use: 'report' }) => {
     setBusy(true);
-    p.finally(() => setBusy(false)).then(onDone, onDone);
+    setAnchorFeedback(undefined);
+    try {
+      const updated = await api.setAnchor(incident.id, selection);
+      setAnchorFeedback({ timestamp: updated.anchorTs });
+      onDone();
+    } catch (cause) {
+      setAnchorFeedback({ error: String(cause) });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const anchorLabel =
@@ -247,6 +257,11 @@ function WhatHappened({ data, onJump, onDone }: { data: IncidentDetailData; onJu
         </li>
       </ol>
 
+      {busy && <p className="small muted" role="status">문제 시점을 저장하는 중…</p>}
+      {anchorFeedback && ('error' in anchorFeedback
+        ? <p className="callout warn small" role="alert">문제 시점을 저장하지 못했습니다. 같은 버튼에서 다시 시도할 수 있어요. {anchorFeedback.error}</p>
+        : <p className="small ok" role="status">문제 시점을 {fmtTime(anchorFeedback.timestamp)}으로 변경했습니다.</p>)}
+
       {incident.kind === 'report' && loc?.status === 'done' && (others.length > 0 || loc.chosenTs) && (
         <details className="more">
           <summary className="small muted">
@@ -263,7 +278,7 @@ function WhatHappened({ data, onJump, onDone }: { data: IncidentDetailData; onJu
                   <div className="small">{c.reason}</div>
                   <div className="row gap">
                     <button className="small" onClick={() => onJump(c.ts)}>리플레이로 보기</button>
-                    <button className="small" disabled={busy} onClick={() => act(api.setAnchor(incident.id, { ts: c.ts }))}>
+                    <button className="small" disabled={busy} onClick={() => setAnchor({ ts: c.ts })}>
                       이 시점을 기준으로
                     </button>
                   </div>
@@ -272,7 +287,7 @@ function WhatHappened({ data, onJump, onDone }: { data: IncidentDetailData; onJu
             </ol>
           )}
           {loc.chosenTs && (
-            <button className="small" disabled={busy} onClick={() => act(api.setAnchor(incident.id, { use: 'report' }))}>
+            <button className="small" disabled={busy} onClick={() => setAnchor({ use: 'report' })}>
               신고 시각으로 되돌리기
             </button>
           )}
