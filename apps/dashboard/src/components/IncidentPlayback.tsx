@@ -52,7 +52,7 @@ const IncidentPlayback = forwardRef<IncidentPlaybackHandle, {
   };
 
   return (
-    <section className="panel replay-panel" id="incident-playback" aria-labelledby="playback-heading">
+    <section className="panel sticky replay-panel" id="incident-playback" aria-labelledby="playback-heading">
       <div className="panel-heading">
         <h3 id="playback-heading">세션 영상</h3>
         {activeId && <Link to={`/sessions/${encodeURIComponent(activeId)}`} state={{ incidentId, returnTo, playback: view }}>전체 세션 보기</Link>}

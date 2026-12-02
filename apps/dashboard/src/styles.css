@@ -378,6 +378,7 @@ button.step-action, button.step-action:hover:not(:disabled) { display: block; wi
 /* 버그 리포트 상세 화면 (IncidentDetail) 전용 스타일 */
 .head { padding: 22px 24px; }
 .head h2 { margin: 8px 0 6px; font-size: 22px; line-height: 1.35; }
+.head .incident-run { margin-top: 16px; }
 .ai-btn { flex-shrink: 0; padding: 9px 16px; border: none; border-radius: 999px; color: #fff; font-weight: 600; background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%); box-shadow: 0 2px 8px rgba(91, 92, 255, 0.28); }
 .ai-btn:hover:not(:disabled) { background: linear-gradient(135deg, #4562ea 0%, #6f3ff5 100%); box-shadow: 0 4px 14px rgba(91, 92, 255, 0.36); }
 .ai-btn:disabled { opacity: 1; cursor: default; }

@@ -1,15 +1,14 @@
-import { clipForReplay, signalLabel, type RREvent } from '@br/core';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { api, fmtTime, KIND_LABEL, type IncidentDetailData } from '../api';
-import Player, { type PlayerHandle } from '../components/Player';
+import { signalLabel, type RunResult } from '@br/core';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
+import { api, casePath, fmtTime, KIND_LABEL, type IncidentDetailData } from '../api';
+import IncidentPlayback, { type IncidentPlaybackHandle } from '../components/IncidentPlayback';
+import IncidentRunControls from '../components/IncidentRunControls';
+import IncidentRunEvidence from '../components/IncidentRunEvidence';
 
 const CONF_LABEL = { high: '높음', medium: '보통', low: '낮음' } as const;
 const SIDE_LABEL = { frontend: '화면 코드', backend: '서버 코드', both: '화면·서버 둘 다', unknown: '불명' } as const;
 const shortFile = (f: string) => f.split('/').slice(-2).join('/');
-/** 리플레이 구간: 문제 시점 1분 전 ~ 문제(또는 신고) 10초 뒤. 그 이전 기록은 시작 화면을 만드는 데만 쓴다 */
-const REPLAY_BEFORE_MS = 60_000;
-const REPLAY_AFTER_MS = 10_000;
 
 type Jump = (ts: number, play?: boolean) => void;
 
@@ -20,12 +19,21 @@ type Jump = (ts: number, play?: boolean) => void;
  */
 export default function IncidentDetail() {
   const { id = '' } = useParams();
-  const [data, setData] = useState<IncidentDetailData | null>(null);
-  const [events, setEvents] = useState<RREvent[]>([]);
-  const [error, setError] = useState('');
-  const player = useRef<PlayerHandle>(null);
+  return <IncidentPage key={id} id={id} />;
+}
 
-  const reload = useCallback(() => api.incident(id).then(setData).catch((e) => setError(String(e))), [id]);
+function IncidentPage({ id }: { id: string }) {
+  const { state } = useLocation();
+  const returnTo = typeof state?.returnTo === 'string' && state.returnTo.startsWith('/?') ? state.returnTo : '/';
+  const [data, setData] = useState<IncidentDetailData | null>(null);
+  const [error, setError] = useState('');
+  const [completedRun, setCompletedRun] = useState<RunResult | null>(null);
+  const playback = useRef<IncidentPlaybackHandle>(null);
+
+  const reload = useCallback(() => api.incident(id).then((next) => {
+    setData(next);
+    setError('');
+  }).catch((cause) => setError(String(cause))), [id]);
 
   useEffect(() => {
     reload();
@@ -38,56 +46,50 @@ export default function IncidentDetail() {
     const t = setInterval(reload, 2000);
     return () => clearInterval(t);
   }, [pending, reload]);
-  useEffect(() => {
-    if (data?.incident.sessionId) api.events(data.incident.sessionId).then(setEvents);
-  }, [data?.incident.sessionId]);
-
-  // 세션 전체가 아니라 사건 앞뒤만 재생한다 (같은 탭에서 몇 시간씩 이어진 세션이 있음)
-  const anchorTs = data?.incident.anchorTs;
-  const endTs = Math.max(anchorTs ?? 0, data?.incident.reportedAt ?? 0) + REPLAY_AFTER_MS;
-  const fromTs = Math.min(data?.plan.windowStart ?? Infinity, (anchorTs ?? 0) - REPLAY_BEFORE_MS);
-  const replayEvents = useMemo(
-    () => (anchorTs === undefined ? events : clipForReplay(events, fromTs, endTs)),
-    [events, anchorTs, fromTs, endTs],
-  );
-
-  if (error) return <div className="panel error">{error}</div>;
-  if (!data) return <div className="panel">불러오는 중…</div>;
+  if (!data) return <div className="empty" role={error ? 'alert' : 'status'}>{error || '사건을 불러오는 중…'} {error && <button onClick={reload}>다시 시도</button>}</div>;
   const { incident, plan } = data;
-  const jump: Jump = (ts, play = false) => player.current?.gotoTs(ts, play);
+  const runs = completedRun && !data.runs.some((run) => run.id === completedRun.id)
+    ? [...data.runs, completedRun].sort((a, b) => a.startedAt - b.startedAt)
+    : data.runs;
+  const latestRun = runs.at(-1);
+  const jump: Jump = (ts, play) => playback.current?.jumpToOriginal(ts, play);
 
   return (
     <div className="detail-page">
       <nav className="page-bar">
-        <Link to="/" className="back-btn">
+        <Link to={returnTo} className="back-btn">
           <ChevronLeft />
           사건 목록
         </Link>
       </nav>
 
-      <SummaryPanel data={data} pending={pending} onDone={reload} />
+      <SummaryPanel data={data} pending={pending} onDone={reload} returnTo={returnTo} latestRun={latestRun}
+        onRunComplete={(run) => {
+          setCompletedRun(run);
+          void reload();
+        }} />
+
+      {error && <p className="callout warn" role="alert">사건을 갱신하지 못했습니다. {error}</p>}
 
       <div className="doc-layout">
         <aside className="doc-side">
-          <section className="panel sticky">
-            <h3>세션 리플레이</h3>
-            <Player ref={player} events={replayEvents} initialTs={incident.anchorTs - 5000} />
-            <div className="replay-bar">
-              <button className="ghost" onClick={() => jump(plan.windowStart, true)}>↺ 20초 전부터</button>
-              <button className="ghost" onClick={() => jump(incident.anchorTs - 3000, true)}>▶ 문제 직전부터</button>
-              <span className="spacer" />
-              <span className="legend">
-                <i style={{ background: '#e5484d' }} />오류
-                <i style={{ background: '#f5a524' }} />신고
-                <i style={{ background: '#3e63dd' }} />행동
-                <i style={{ background: '#30a46c' }} />이동
-              </span>
-            </div>
-          </section>
+          <IncidentPlayback ref={playback} incidentId={id} returnTo={returnTo}
+            originalId={incident.sessionId} originalLabel={incident.kind === 'report' ? '신고 당시' : '발생 당시'}
+            replayId={latestRun?.replaySessionId} initialView={state?.playback === 'replay' ? 'replay' : 'original'}
+            anchorTs={incident.anchorTs} reportedAt={incident.reportedAt} windowStart={plan.windowStart} />
         </aside>
 
         <div className="doc-main">
           <WhatHappened data={data} onJump={jump} onDone={reload} />
+          {latestRun ? (
+            <IncidentRunEvidence incidentId={id} returnTo={returnTo} latestRun={latestRun} runs={runs}
+              originalSignals={plan.signals} onShowReplay={() => playback.current?.showReplay()} />
+          ) : (
+            <section className="panel run-evidence">
+              <h3>재현 결과</h3>
+              <p className="empty">아직 재현 결과가 없습니다. ‘재현 실행’을 누르면 원본 기록과 결과를 비교합니다.</p>
+            </section>
+          )}
           <WhatSeen data={data} onJump={jump} />
           <Cause data={data} />
           <Fix data={data} />
@@ -127,26 +129,31 @@ function SectionTitle({ n, title, sub }: { n: number; title: string; sub: string
 }
 
 /** 맨 위: 제목 + AI 진단 요약 */
-function SummaryPanel({ data, pending, onDone }: { data: IncidentDetailData; pending: boolean; onDone: () => void }) {
+function SummaryPanel({ data, pending, onDone, returnTo, latestRun, onRunComplete }: {
+  data: IncidentDetailData;
+  pending: boolean;
+  onDone: () => void;
+  returnTo: string;
+  latestRun?: RunResult;
+  onRunComplete: (run: RunResult) => void;
+}) {
   const { incident, report: rep } = data;
   const loc = incident.locate;
   const userId = data.session?.userId ?? incident.userId;
   // 배지와 겹치는 "사용자 신고: " 접두어는 제목에서 뺀다
   const title = incident.title.replace(/^(사용자 신고|고객 문의):\s*/, '');
-  let path = incident.url;
-  try {
-    path = new URL(incident.url).pathname;
-  } catch {
-    /* 상대 경로 그대로 */
-  }
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   const rerun = async () => {
     setBusy(true);
+    setError('');
     try {
       // 신고형은 문제 시점부터 다시 찾고, 끝나면 서버가 코드 분석·리포트를 이어서 만든다
       if (incident.kind === 'report') await api.relocate(incident.id);
       else await api.analyzeCode(incident.id);
+    } catch (cause) {
+      setError(String(cause));
     } finally {
       setBusy(false);
       onDone();
@@ -163,10 +170,11 @@ function SummaryPanel({ data, pending, onDone }: { data: IncidentDetailData; pen
           <h2>{title}</h2>
           <div className="meta">
             <span>{fmtTime(incident.anchorTs)}</span>
-            <span title={incident.url}>{path}</span>
+            <span title={incident.url}>{casePath(incident.url)}</span>
             <span>{userId ? <Link to={`/users?q=${encodeURIComponent(userId)}`}>{userId}</Link> : '비로그인'}</span>
             <span>
-              <Link to={`/sessions/${incident.sessionId}`}>세션 전체 보기 ›</Link>
+              <Link to={`/sessions/${encodeURIComponent(incident.sessionId)}`}
+                state={{ incidentId: incident.id, returnTo, playback: 'original' }}>세션 전체 보기 ›</Link>
             </span>
           </div>
         </div>
@@ -175,6 +183,7 @@ function SummaryPanel({ data, pending, onDone }: { data: IncidentDetailData; pen
           {pending ? 'AI 분석 중' : 'AI 다시 분석'}
         </button>
       </div>
+      {error && <p className="callout warn small" role="alert">AI 분석을 시작하지 못했습니다. {error}</p>}
       {summary ? (
         <div className="lead-box">
           <div className="eyebrow">AI 진단 요약</div>
@@ -184,6 +193,7 @@ function SummaryPanel({ data, pending, onDone }: { data: IncidentDetailData; pen
         pending && <p className="lead muted">AI가 기록과 코드를 분석하고 있습니다…</p>
       )}
       {rep?.fallback && <div className="callout warn small">AI 없이 규칙 기반으로 요약했습니다: {rep.fallbackReason}</div>}
+      <IncidentRunControls incidentId={incident.id} latestRun={latestRun} onComplete={onRunComplete} />
     </div>
   );
 }
@@ -209,7 +219,7 @@ function WhatHappened({ data, onJump, onDone }: { data: IncidentDetailData; onJu
     incident.kind === 'error' ? '오류 발생' : incident.kind === 'inquiry' ? '고객 문의 (확인된 시점)' : chosen ? chosen.entryText : '사용자 신고';
 
   return (
-    <section className="panel">
+    <section className="panel repro-path">
       <SectionTitle n={1} title="재현 경로" sub="사용자가 한 행동 순서" />
       {loc?.status === 'pending' && <p className="muted small">AI가 신고와 맞는 순간을 찾고 있습니다…</p>}
       {loc?.status === 'failed' && <div className="callout warn small">문제 시점 분석 실패: {loc.error}</div>}
@@ -217,12 +227,16 @@ function WhatHappened({ data, onJump, onDone }: { data: IncidentDetailData; onJu
 
       <ol className="steps">
         {plan.steps.map((s, i) => (
-          <li key={i} onClick={() => onJump(s.ts - 500)} title="클릭하면 리플레이가 이 시점으로 이동">
-            {s.kind === 'goto' ? `${s.path} 페이지 열기` : s.description}
+          <li key={i}>
+            <button type="button" className="step-action" onClick={() => onJump(s.ts - 500)} title="리플레이에서 이 시점 보기">
+              {s.kind === 'goto' ? `${s.path} 페이지 열기` : s.description}
+            </button>
           </li>
         ))}
-        <li className="anchor" onClick={() => onJump(incident.anchorTs - 1000)}>
-          <span className="anchor-tag">문제 발생</span> {anchorLabel}
+        <li className="anchor">
+          <button type="button" className="step-action" onClick={() => onJump(incident.anchorTs - 1000)}>
+            <span className="anchor-tag">문제 발생</span> {anchorLabel}
+          </button>
           {chosen && (
             <>
               {' '}
@@ -503,17 +517,30 @@ function Fix({ data }: { data: IncidentDetailData }) {
   const a = data.incident.codeAnalysis;
   const fixes = a?.status === 'done' ? a.fixes ?? [] : [];
   const assertion = data.report?.suggestedAssertion;
-  const [msg, setMsg] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<{ message: string; failed?: boolean }>();
+  const saveSpec = async () => {
+    setSaving(true);
+    setResult(undefined);
+    try {
+      const { file } = await api.exportSpec(data.incident.id, 'timed');
+      setResult({ message: `${file} 저장됨` });
+    } catch (cause) {
+      setResult({ message: String(cause), failed: true });
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <section className="panel">
       <div className="sec-head">
         <SectionTitle n={4} title="해결 방법" sub="수정 코드와 확인 방법" />
-        <button className="ghost" onClick={() => api.exportSpec(data.incident.id, 'timed').then((r) => setMsg(`${r.file} 저장됨`), (e) => setMsg(String(e)))}>
-          회귀 테스트로 저장
+        <button type="button" className="ghost" disabled={saving} onClick={saveSpec}>
+          {saving ? '저장하는 중…' : '회귀 테스트로 저장'}
         </button>
       </div>
-      {msg && <div className="small ok">{msg}</div>}
+      {result && <p className={`small ${result.failed ? 'error' : 'ok'}`} role={result.failed ? 'alert' : 'status'}>{result.message}</p>}
       {a?.status === 'pending' && <p className="muted small">분석이 끝나면 수정안이 표시됩니다…</p>}
 
       {fixes.map((f, i) => (
@@ -544,22 +571,44 @@ function Fix({ data }: { data: IncidentDetailData }) {
           <div className="assertion">{assertion}</div>
         </>
       )}
+      <details className="more">
+        <summary className="small muted">코드 미리보기</summary>
+        <pre className="code">{data.code.timed}</pre>
+      </details>
     </section>
   );
 }
 
 function ManualPanel({ data, onDone }: { data: IncidentDetailData; onDone: () => void }) {
-  const [v, setV] = useState(String(data.incident.manualReproSec ?? ''));
+  const [value, setValue] = useState(String(data.incident.manualReproSec ?? ''));
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<{ message: string; failed?: boolean }>();
+  const saveTime = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true);
+    setResult(undefined);
+    try {
+      await api.setManual(data.incident.id, Number(value));
+      setResult({ message: '수동 재현 시간을 저장했습니다.' });
+      onDone();
+    } catch (cause) {
+      setResult({ message: String(cause), failed: true });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <details className="panel">
       <summary className="small muted">평가용: 수동 재현 시간</summary>
-      <div className="row gap small">
-        텍스트 신고만 보고 사람이 재현하는 데 걸린 시간(초):
-        <input style={{ width: 90 }} value={v} onChange={(e) => setV(e.target.value)} />
-        <button onClick={() => api.setManual(data.incident.id, Number(v)).then(onDone)} disabled={!v || isNaN(Number(v))}>
-          저장
-        </button>
-      </div>
+      <p className="small muted">텍스트 신고를 읽고 사람이 재현하는 데 걸린 시간을 기록합니다.</p>
+      <form className="row gap small" onSubmit={saveTime}>
+        <label htmlFor="manual-duration">걸린 시간(초)</label>
+        <input id="manual-duration" type="number" min="0" step="any" value={value}
+          onChange={(event) => setValue(event.target.value)} required />
+        <button disabled={saving || !value}>{saving ? '저장하는 중…' : '저장'}</button>
+      </form>
+      {result && <p className={`small ${result.failed ? 'error' : 'ok'}`} role={result.failed ? 'alert' : 'status'}>{result.message}</p>}
     </details>
   );
 }
