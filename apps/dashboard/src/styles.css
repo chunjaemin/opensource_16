@@ -139,10 +139,13 @@ details.collected .snippet, details.more .snippet { margin: 8px 0 14px; }
 .modal-body { background: #fff; padding: 16px; border-radius: 14px; }
 
 /* 리플레이 */
-.player-wrap { width: 100%; }
+.player-wrap { width: 100%; min-width: 0; }
 .player { margin: 4px 0 10px; }
 /* rrweb-player 기본 float:left 때문에 패널이 플레이어를 감싸지 못하던 문제 */
 .player .rr-player { float: none; box-shadow: 0 0 0 1px var(--line); border-radius: 10px; overflow: hidden; }
+.player .rr-timeline__time { width: auto; min-width: 3.1rem; }
+.player .rr-player .rr-controller { height: auto; min-height: 80px; padding: 6px 0; }
+.player .rr-controller__btns { flex-wrap: wrap; max-width: 100%; }
 
 /* 다른 페이지에서 쓰는 목록 요소 */
 .signal { padding: 8px 0; border-bottom: 1px dashed #eee; }
@@ -336,7 +339,7 @@ button.step-action, button.step-action:hover:not(:disabled) { display: block; wi
 .session-incidents, .session-timeline { list-style: none; margin: 0; padding: 0; }
 .session-incidents li { padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
 .session-incidents button { margin: 4px; }
-.session-timeline { max-height: 270px; overflow: auto; }
+.session-timeline { max-height: 270px; overflow: auto; overscroll-behavior-y: contain; }
 .session-timeline li + li { border-top: 1px solid var(--line-soft); }
 .event-kind { width: fit-content; border-radius: 5px; padding: 2px 7px; background: #f1f3f7; color: var(--text-2); font-size: 11px; }
 .event-kind.error { color: var(--red); background: var(--red-soft); }
@@ -379,6 +382,9 @@ button.step-action, button.step-action:hover:not(:disabled) { display: block; wi
 .head { padding: 22px 24px; }
 .head h2 { margin: 8px 0 6px; font-size: 22px; line-height: 1.35; }
 .head .incident-run { margin-top: 16px; }
+.incident-run.is-running, .incident-run.is-complete { border-color: #a8c5fb; background: var(--accent-soft); }
+.incident-run-note { margin: 8px 0 0; }
+.incident-run-note a { font-weight: 700; }
 .run-evidence-table .evidence-seek { display: flex; text-align: left; font-size: 12px; }
 .ai-btn { flex-shrink: 0; padding: 9px 16px; border: none; border-radius: 999px; color: #fff; font-weight: 600; background: linear-gradient(135deg, #4f6ef7 0%, #7c4dff 100%); box-shadow: 0 2px 8px rgba(91, 92, 255, 0.28); }
 .ai-btn:hover:not(:disabled) { background: linear-gradient(135deg, #4562ea 0%, #6f3ff5 100%); box-shadow: 0 4px 14px rgba(91, 92, 255, 0.36); }
@@ -387,7 +393,27 @@ button.step-action, button.step-action:hover:not(:disabled) { display: block; wi
 .spinner { width: 13px; height: 13px; border: 2px solid rgba(255, 255, 255, 0.45); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .doc-layout { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px; }
+.doc-side, .doc-main { min-width: 0; }
 .doc-side .sticky { position: sticky; top: 72px; }
-@media (max-width: 1100px) { .doc-layout { grid-template-columns: 1fr; } .doc-side .sticky { position: static; } }
+@media (min-width: 1101px) {
+  .doc-side .replay-panel.sticky { display: flex; flex-direction: column; max-height: calc(100dvh - 84px); overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; }
+  .replay-panel > :not(.replay-timeline-panel) { flex-shrink: 0; }
+  .replay-panel > .replay-media { flex: 1 1 auto; min-height: 8rem; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable both-edges; }
+  .replay-media .player-wrap { max-width: max(240px, calc((100dvh - 490px) * 1.6)); margin-inline: auto; }
+  .replay-panel > .replay-timeline-panel { display: flex; flex: 0 0 clamp(8rem, 25dvh, 18rem); flex-direction: column; min-height: 0; }
+  .replay-panel .replay-timeline-panel .panel-heading { flex-shrink: 0; }
+  .replay-panel .session-timeline { min-height: 0; }
+}
+@media (max-width: 1100px) {
+  .doc-layout { grid-template-columns: minmax(0, 1fr); }
+  .doc-side .sticky { position: static; }
+}
+@media (max-width: 740px) {
+  .top-inner { flex-wrap: wrap; gap: 8px 12px; padding: 8px 0 0; }
+  .top nav { order: 1; flex-wrap: wrap; flex-basis: 100%; gap: 0 14px; }
+  .top nav a { min-height: 34px; }
+  .head-top { flex-wrap: wrap; }
+  .head-text { min-width: min(220px, 100%); }
+}
 .sec-title .num { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; background: var(--text); color: #fff; font-size: 13px; }
 ol.steps li { cursor: pointer; }

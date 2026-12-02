@@ -8,7 +8,7 @@ import ReplayTimeline, { useReplayTimeline } from './ReplayTimeline';
 export interface IncidentPlaybackHandle {
   jumpToOriginal: (timestamp: number, play?: boolean) => void;
   showOriginalEvidence: (timestamp: number) => void;
-  showReplay: (timestamp?: number) => void;
+  showReplay: (timestamp?: number, focus?: boolean) => void;
 }
 
 type Seek = { timestamp: number; play: boolean; afterEvent?: boolean };
@@ -55,14 +55,14 @@ const IncidentPlayback = forwardRef<IncidentPlaybackHandle, {
       }
       originalButton.current?.focus();
     },
-    showReplay(timestamp) {
+    showReplay(timestamp, focus = true) {
       if (timestamp !== undefined && !(!original && player.current?.gotoTs(timestamp, false, true))) {
         pending.current = { timestamp, play: false, afterEvent: true };
       } else {
         pending.current = null;
       }
       setView('replay');
-      replayButton.current?.focus();
+      if (focus) replayButton.current?.focus();
     },
   }), [original, historicalAnchor, anchorTs, reportedAt, windowStart]);
 
@@ -143,18 +143,20 @@ function Recording({ id, player, anchorTs, reportedAt, windowStart, resumeAt, on
       <p className="recording-time small muted">{anchorTs === undefined ? '녹화 시작' : '구간 시작'}{' '}
         <time dateTime={new Date(events[0].timestamp).toISOString()}>{fmtTime(events[0].timestamp)}</time>
       </p>
-      <Player ref={player} events={events} initialTs={initialPosition ?? anchorTs} skipInactive={false}
-        onTimeChange={(timestamp) => {
-          onTimeChange(timestamp);
-          onPositionChange(timestamp);
-        }} onReady={onReady} />
-      {anchorTs !== undefined && windowStart !== undefined && (
-        <div className="replay-bar">
-          <button className="ghost" onClick={() => player.current?.gotoTs(windowStart, true)}>재현 구간 처음부터</button>
-          <button className="ghost" onClick={() => player.current?.gotoTs(anchorTs - 3000, true)}>문제 3초 전부터</button>
-          <button className="text-button" onClick={() => player.current?.gotoTs(anchorTs, false, true)}>문제 발생 시점</button>
-        </div>
-      )}
+      <div className="replay-media">
+        <Player ref={player} events={events} initialTs={initialPosition ?? anchorTs} skipInactive={false}
+          onTimeChange={(timestamp) => {
+            onTimeChange(timestamp);
+            onPositionChange(timestamp);
+          }} onReady={onReady} />
+        {anchorTs !== undefined && windowStart !== undefined && (
+          <div className="replay-bar">
+            <button className="ghost" onClick={() => player.current?.gotoTs(windowStart, true)}>재현 구간 처음부터</button>
+            <button className="ghost" onClick={() => player.current?.gotoTs(anchorTs - 3000, true)}>문제 3초 전부터</button>
+            <button className="text-button" onClick={() => player.current?.gotoTs(anchorTs, false, true)}>문제 발생 시점</button>
+          </div>
+        )}
+      </div>
       <ReplayTimeline entries={entries} currentId={currentId} startedAt={events[0].timestamp}
         onSeek={(ts, afterEvent) => player.current?.gotoTs(ts, false, afterEvent)} />
     </>

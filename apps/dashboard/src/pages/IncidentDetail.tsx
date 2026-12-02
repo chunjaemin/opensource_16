@@ -46,12 +46,20 @@ function IncidentPage({ id }: { id: string }) {
     const t = setInterval(reload, 2000);
     return () => clearInterval(t);
   }, [pending, reload]);
+  const storedRuns = data?.runs ?? [];
+  const runs = completedRun && !storedRuns.some((run) => run.id === completedRun.id)
+    ? [...storedRuns, completedRun].sort((a, b) => a.startedAt - b.startedAt)
+    : storedRuns;
+  const latestRun = runs.at(-1);
+  const latestRunId = latestRun?.id;
+  useEffect(() => {
+    if (completedRun?.replaySessionId && latestRunId === completedRun.id) {
+      playback.current?.showReplay(completedRun.replayEvidenceTs, false);
+    }
+  }, [completedRun, latestRunId]);
+
   if (!data) return <div className="empty" role={error ? 'alert' : 'status'}>{error || '사건을 불러오는 중…'} {error && <button onClick={reload}>다시 시도</button>}</div>;
   const { incident, plan } = data;
-  const runs = completedRun && !data.runs.some((run) => run.id === completedRun.id)
-    ? [...data.runs, completedRun].sort((a, b) => a.startedAt - b.startedAt)
-    : data.runs;
-  const latestRun = runs.at(-1);
   const jump: Jump = (ts, play) => playback.current?.jumpToOriginal(ts, play);
 
   return (
