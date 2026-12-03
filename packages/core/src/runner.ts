@@ -122,33 +122,40 @@ export async function runPlan(plan: ReproPlan, opts: RunOptions): Promise<RunRes
   await sleep(1500);
 
   let stateDiff: RunResult['stateDiff'];
+  let replayEvidenceTs: number | undefined;
   if (plan.anchorKind !== 'error' && plan.expectedState) {
     const keys = Object.keys(plan.expectedState);
-    const actual = await page.evaluate((ks: string[]) => {
-      return ks.map((k) => {
-        const el = document.querySelector(`[data-testid="${k}"]`) as HTMLElement | null;
+    const snapshot = await page.evaluate((ks: string[]) => {
+      const values = ks.map((k) => {
+        const el = document.querySelector(`[data-testid="${CSS.escape(k)}"]`) as HTMLElement | null;
         if (!el) return null;
         if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return el.value;
         return (el.textContent || '').replace(/\s+/g, ' ').trim();
       });
+      const timestamp = (window as any).__bugReplay?.markReplayEvidence?.();
+      return { values, timestamp: typeof timestamp === 'number' ? timestamp : undefined };
     }, keys);
+    replayEvidenceTs = snapshot.timestamp;
     stateDiff = keys.map((k, idx) => ({
       key: k,
       expected: plan.expectedState![k],
-      actual: actual[idx],
-      match: actual[idx] === plan.expectedState![k],
+      actual: snapshot.values[idx],
+      match: snapshot.values[idx] === plan.expectedState![k],
     }));
   }
 
   // 재현 실행 자체도 rrweb로 기록되므로, 그 세션 ID를 남겨 대시보드에서 볼 수 있게 한다
   let replaySessionId: string | undefined;
+  let replayFlushed = false;
   try {
-    replaySessionId = await page.evaluate(async () => {
+    const recording = await page.evaluate(async () => {
       const br = (window as any).__bugReplay;
       if (!br) return undefined;
-      await br.flush();
-      return br.sessionId as string;
+      const delivered = await br.flush();
+      return { id: br.sessionId as string, delivered: delivered === true };
     });
+    replaySessionId = recording?.id;
+    replayFlushed = recording?.delivered ?? false;
   } catch {
     /* ignore */
   }
@@ -167,6 +174,8 @@ export async function runPlan(plan: ReproPlan, opts: RunOptions): Promise<RunRes
     observed,
     matchedSignal,
     stateDiff,
+    basis: { anchorTs: plan.anchorTs, signals: plan.signals },
+    replayEvidenceTs: replayFlushed ? replayEvidenceTs : undefined,
     replaySessionId,
   };
 }

@@ -5,7 +5,7 @@ import 'rrweb-player/dist/style.css';
 
 export interface PlayerHandle {
   /** 절대 시각(ms)으로 이동 */
-  gotoTs: (ts: number, play?: boolean) => boolean;
+  gotoTs: (ts: number, play?: boolean, afterEvent?: boolean) => boolean;
 }
 
 type RRPlayer = rrwebPlayer & { $set?: (p: Record<string, unknown>) => void; $destroy?: () => void };
@@ -37,10 +37,11 @@ const Player = forwardRef<PlayerHandle, {
     size.current = { w, h };
 
     useImperativeHandle(ref, () => ({
-      gotoTs(ts, play = false) {
+      gotoTs(ts, play = false, afterEvent = false) {
         if (!player.current || !events.length) return false;
         const position = Math.min(events.at(-1)!.timestamp, Math.max(events[0].timestamp, ts));
-        player.current.goto(position - events[0].timestamp, play);
+        // rrweb의 탐색은 목표 시각의 이벤트를 제외하므로 그 이벤트까지 적용하려면 1ms 뒤로 이동한다.
+        player.current.goto(position - events[0].timestamp + (afterEvent ? 1 : 0), play);
         callbacks.current.onTimeChange?.(position);
         return true;
       },
@@ -79,7 +80,7 @@ const Player = forwardRef<PlayerHandle, {
         const time = (detail as { payload?: unknown } | null)?.payload;
         if (typeof time === 'number' && Number.isFinite(time)) callbacks.current.onTimeChange?.(start + time);
       });
-      if (initial > start) p.goto(initial - start, false);
+      if (initial > start) p.goto(initial - start + 1, false);
       callbacks.current.onTimeChange?.(initial);
       callbacks.current.onReady?.();
       return () => {

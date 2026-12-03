@@ -41,7 +41,7 @@ export default function ReplayTimeline({ entries, currentId, startedAt, onSeek }
   entries: ReplayEntry[];
   currentId?: string;
   startedAt: number;
-  onSeek: (timestamp: number) => void;
+  onSeek: (timestamp: number, afterEvent: boolean) => void;
 }) {
   const [filter, setFilter] = useState('all');
   const listRef = useRef<HTMLOListElement>(null);
@@ -79,7 +79,8 @@ export default function ReplayTimeline({ entries, currentId, startedAt, onSeek }
             const active = entry.id === currentId;
             return (
               <li key={entry.id} ref={active ? activeRef : undefined} className={entry.kind === 'anchor' ? 'timeline-anchor' : undefined}>
-                <button type="button" className="timeline-entry" aria-current={active ? 'true' : undefined} onClick={() => onSeek(entry.ts)}>
+                <button type="button" className="timeline-entry" aria-current={active ? 'true' : undefined}
+                  onClick={() => onSeek(entry.ts, entry.kind === 'state' || entry.kind === 'anchor')}>
                   <span className="timeline-time">{relativeTime(entry.ts, startedAt)}</span>
                   <span className={`event-kind ${entry.kind}`}>{EVENT_LABELS[entry.kind]}</span>
                   <span>{entry.text}</span>
