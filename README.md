@@ -63,11 +63,11 @@ flowchart LR
 
 | 구현 영역 | 사용 기술 | Bug Replay에서 맡은 역할 |
 | --- | --- | --- |
-| 세션 수집·리플레이 | [rrweb · rrweb-player](https://github.com/rrweb-io/rrweb) | DOM 스냅샷과 사용자 이벤트를 기록하고 신고 당시 화면을 재생 |
-| 자동 재현·테스트 | [Playwright](https://playwright.dev/docs/intro) · TypeScript | Chromium에서 클릭·입력·이동 단계를 실행하고, 실행 결과를 확인하거나 회귀 테스트 파일로 저장 |
-| 데모·대시보드 | [React](https://github.com/facebook/react) · [Vite](https://github.com/vitejs/vite) | 데모 쇼핑몰과 사건 목록, 영상·타임라인, 재현 이력 및 판정 화면 구현 |
-| API·저장 | [Express](https://github.com/expressjs/express) · [Supabase JS](https://github.com/supabase/supabase-js) | 사건 수집, 원본 세션과 재현 결과 조회. 기본은 로컬 파일 저장소이며 Supabase는 선택 연결 |
-| AI 리포트 | [Anthropic TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript) · [Zod](https://github.com/colinhacks/zod) | Claude API 응답을 문제 시점 후보, 증상, 코드 원인 후보, 수정 제안으로 구조화 |
+| 세션 수집·리플레이 | <img src="https://www.rrweb.io/favicon.png" width="16" height="16" alt="">&nbsp;[rrweb · rrweb-player](https://github.com/rrweb-io/rrweb) | DOM 스냅샷과 사용자 이벤트를 기록하고 신고 당시 화면을 재생 |
+| 자동 재현·테스트 | <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/playwright/playwright-original.svg" width="16" height="16" alt="">&nbsp;[Playwright](https://playwright.dev/docs/intro)<br><img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/typescript/typescript-original.svg" width="16" height="16" alt="">&nbsp;[TypeScript](https://www.typescriptlang.org/) | Chromium에서 클릭·입력·이동 단계를 실행하고, 실행 결과를 확인하거나 회귀 테스트 파일로 저장 |
+| 데모·대시보드 | <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/react/react-original.svg" width="16" height="16" alt="">&nbsp;[React](https://github.com/facebook/react)<br><img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/vitejs/vitejs-original.svg" width="16" height="16" alt="">&nbsp;[Vite](https://github.com/vitejs/vite) | 데모 쇼핑몰과 사건 목록, 영상·타임라인, 재현 이력 및 판정 화면 구현 |
+| API·저장 | <img src="https://cdn.simpleicons.org/express/64748B" width="16" height="16" alt="">&nbsp;[Express](https://github.com/expressjs/express)<br><img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/supabase/supabase-original.svg" width="16" height="16" alt="">&nbsp;[Supabase JS](https://github.com/supabase/supabase-js) | 사건 수집, 원본 세션과 재현 결과 조회. 기본은 로컬 파일 저장소이며 Supabase는 선택 연결 |
+| AI 리포트 | <img src="https://cdn.simpleicons.org/anthropic/BD6B50" width="16" height="16" alt="">&nbsp;[Anthropic SDK](https://github.com/anthropics/anthropic-sdk-typescript)<br><img src="https://cdn.simpleicons.org/zod/408AFF" width="16" height="16" alt="">&nbsp;[Zod](https://github.com/colinhacks/zod) | Claude API 응답을 문제 시점 후보, 증상, 코드 원인 후보, 수정 제안으로 구조화 |
 
 ## 핵심 구현과 개선
 
