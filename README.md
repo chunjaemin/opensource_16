@@ -1,16 +1,18 @@
-<img src="./apps/dashboard/public/media/bug-replay.svg" width="48" height="48" alt="">
-
-# Bug Replay
+# <img src="./apps/dashboard/public/media/bug-replay.svg" width="32" height="32" alt=""> Bug Replay
 
 **웹 버그 신고를 실행 가능한 Playwright 테스트로 바꿉니다.**
 
-Bug Replay는 문제가 발생했을 때의 클릭, 입력, 화면 변화, 오류를 기록합니다. 개발자는 대시보드에서 신고 당시 화면을 확인하고 같은 동작을 다시 실행해, 원래 오류나 화면 상태가 다시 나타났는지 비교할 수 있습니다.
+신고 당시 화면과 사용자의 행동을 기록합니다. 개발자는 대시보드에서 같은 동작을 실행하고, 원래 오류나 화면 상태가 다시 나타났는지 비교할 수 있습니다.
 
-[빠른 시작](#빠른-시작) · [데모](#데모-따라-하기) · [시스템 구조](#시스템-구조) · [핵심 구현과 개선](#핵심-구현과-개선) · [팀 회의록](./%ED%9A%8C%EC%9D%98%EB%A1%9D/)
+[빠른 시작](#빠른-시작) · [데모](#데모-따라-하기) · [기술 스택](#기술-스택과-사용한-오픈소스) · [평가 결과](#초기-평가-결과) · [팀 회의록](./%ED%9A%8C%EC%9D%98%EB%A1%9D/)
 
-![Bug Replay 사건 상세 화면. 왼쪽에는 신고 당시 쇼핑몰 화면과 이벤트 타임라인, 오른쪽에는 재현 경로가 표시된다.](./docs/images/incident-dashboard.png)
-
-*쿠폰 적용 후 결제 금액이 0원으로 표시된 데모 신고. Claude API 키 없이 실행한 화면입니다.*
+<p align="center">
+  <a href="./docs/images/incident-dashboard.png">
+    <img src="./docs/images/incident-dashboard.png" width="760" alt="Bug Replay 사건 상세 화면. 왼쪽에는 신고 당시 쇼핑몰과 이벤트 타임라인, 오른쪽에는 재현 경로가 표시됩니다.">
+  </a>
+  <br>
+  <em>쿠폰 적용 후 결제 금액이 0원이 된 데모 신고</em>
+</p>
 
 ## 빠른 시작
 
@@ -30,17 +32,26 @@ pnpm dev
 | 데모 쇼핑몰 | [localhost:5180](http://localhost:5180) |
 | API 서버 | [localhost:4000/br/incidents](http://localhost:4000/br/incidents) |
 
-기본 설정은 사건과 세션을 로컬 `data/`에 저장합니다. AI 리포트 또는 Supabase를 연결하려면 프로젝트 루트에 [`.env.example`](./.env.example)을 복사해 `.env`로 저장한 뒤 해당 값을 채우세요.
+기본 설정은 사건과 세션을 로컬 `data/`에 저장합니다.
+
+<details>
+<summary>선택 설정 · Claude 및 Supabase</summary>
+
+프로젝트 루트에 [`.env.example`](./.env.example)을 복사해 `.env`로 저장한 뒤 필요한 값을 채우세요.
 
 | 환경 변수 | 용도 |
 | --- | --- |
 | `ANTHROPIC_API_KEY` | Claude 분석을 활성화합니다. 비어 있으면 기본 요약과 수집·재현 기능을 사용할 수 있습니다. |
 | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | 두 값을 설정하면 Supabase에 저장합니다. 테이블 정의는 [Supabase 스키마](./supabase/schema.sql)에 있습니다. |
 
+</details>
+
 ## 데모 따라 하기
 
 1. **신고하기** 데모 쇼핑몰에서 상품을 열고 `WELCOME10` 쿠폰을 적용합니다. 결제 금액이 `0원`으로 표시되면 **결제 금액에 문제 신고**를 눌러 제보를 보냅니다.
+
 2. **문제 시점 확인하기** 대시보드에서 새 신고를 열고 **신고 당시** 영상과 이벤트 타임라인을 확인합니다. 다른 문제 시점 후보가 표시되면 재현 기준을 바꿀 수 있습니다.
+
 3. **비교하기** **재현 실행**을 누른 뒤 **최근 자동 재실행** 영상과 판정 근거를 확인합니다. 반복 실행할 테스트는 상세 화면에서 회귀 테스트 파일로 저장할 수 있습니다.
 
 데모 서버가 실행 중이면 `pnpm simulate --scenario coupon --count 1`로 쿠폰 신고를 한 건 생성할 수도 있습니다.
@@ -71,10 +82,21 @@ flowchart LR
 
 ## 핵심 구현과 개선
 
-1. **세션 기록을 실행 계획으로 변환.** 오류 또는 신고 시점을 기준으로 이벤트를 모으고, 연속 입력을 합쳐 클릭·입력·이동 단계로 정리했습니다. 기록된 요소의 단서를 `data-testid`, 접근성 역할과 이름, 레이블 등의 Playwright 선택자로 변환합니다. [이벤트 전처리](./packages/core/src/preprocess.ts) · [선택자 변환](./packages/core/src/selector.ts)
-2. **타이밍까지 적용하고 재현 근거를 남김.** 즉시 실행, 행동 간격 반영, API 요청 지연 반영을 지원합니다. 오류형 사건은 JavaScript 예외나 HTTP 오류 신호를 비교하고, 신고형 사건은 문제 시점의 화면 값이 다시 나타났는지 확인합니다. 결과는 **재현 성공·미재현·환경 부족**으로 표시합니다. [재현 실행기](./packages/core/src/runner.ts) · [판정 로직](./packages/core/src/verdict.ts)
-3. **개발자가 원본에서 재실행 결과까지 한 화면에서 확인.** 사건 목록에 검색과 빠른 상태 필터를 추가하고, 상세 화면에 **신고 당시**와 **최근 자동 재실행** 전환, 느린 재생, 판정 근거 바로가기, 실행 완료 표시를 연결했습니다. 타임라인은 목록 안에서 독립적으로 스크롤합니다. [대시보드 개편 PR #1](https://github.com/chunjaemin/opensource_16/pull/1) · [사건 상세 개선 PR #2](https://github.com/chunjaemin/opensource_16/pull/2)
-4. **데모로 검증 범위 확장.** 쿠폰 가격 이상 외에도 장바구니 수량 불일치, 검색 응답 순서 경합, 모달의 클릭 차단, 중복 주문을 시뮬레이터에 추가했습니다. 쿠폰 시나리오는 API 응답과 함께 결제 금액이 실제로 `0원`으로 바뀌고 신고가 접수되는지 확인합니다. [시나리오와 검증 코드](./scripts/simulate.ts)
+### 세션 기록을 실행 계획으로 변환
+
+오류나 신고 시점을 기준으로 이벤트를 모으고 연속 입력을 합쳐 클릭·입력·이동 단계로 정리합니다. 요소의 `data-testid`, 접근성 역할과 이름, 레이블을 Playwright 선택자로 변환합니다. [이벤트 전처리](./packages/core/src/preprocess.ts) · [선택자 변환](./packages/core/src/selector.ts)
+
+### 타이밍을 반영하고 재현 근거 기록
+
+즉시 실행, 행동 간격 반영, API 요청 지연 반영을 지원합니다. JavaScript 예외, HTTP 오류, 문제 시점의 화면 값을 근거로 **재현 성공·미재현·환경 부족**을 판정합니다. [재현 실행기](./packages/core/src/runner.ts) · [판정 로직](./packages/core/src/verdict.ts)
+
+### 한 화면에서 원본 영상과 재실행 비교
+
+목록에는 검색과 빠른 상태 필터를, 상세에는 **신고 당시**와 **최근 자동 재실행** 영상 전환을 추가했습니다. 느린 재생, 판정 근거 바로가기, 실행 완료 표시, 독립 스크롤 타임라인을 같은 화면에서 쓸 수 있습니다. [PR #1](https://github.com/chunjaemin/opensource_16/pull/1) · [PR #2](https://github.com/chunjaemin/opensource_16/pull/2)
+
+### 데모 시나리오와 검증 범위 확대
+
+장바구니 수량 불일치, 검색 응답 경합, 모달의 클릭 차단, 중복 주문을 시뮬레이터에 추가했습니다. 쿠폰 시나리오는 API 응답, 결제 금액 `0원` 표시, 신고 접수를 모두 확인합니다. [시나리오와 검증 코드](./scripts/simulate.ts)
 
 ## 저장소 구성
 
@@ -87,6 +109,8 @@ flowchart LR
 | [`packages/core`](./packages/core/) | 이벤트 정제, 선택자 변환, Playwright 실행 및 판정 |
 
 ## 개발 및 평가
+
+### 개발 명령
 
 | 명령 | 동작 |
 | --- | --- |
