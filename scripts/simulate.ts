@@ -6,7 +6,7 @@
  * 사용법: pnpm simulate [--count 5] [--scenario all|login|search|cart|coupon|cart-count|search-race|modal-overlay|duplicate-order] [--headed]
  * 사전 조건: pnpm dev 실행 중
  */
-import { chromium, type Page } from 'playwright';
+import { chromium, type Page, type Response } from 'playwright';
 
 const BASE = process.env.BR_DEMO_URL || 'http://localhost:5180';
 const args = process.argv.slice(2);
@@ -35,6 +35,15 @@ async function typeLikeHuman(page: Page, locator: ReturnType<Page['getByLabel']>
   await locator.pressSequentially(text, { delay: rand(50, 150) });
 }
 
+// 데모 API 응답만 검사한다. 다른 API의 오류를 성공으로 잘못 판정하지 않는다.
+const isApiResponse = (response: Response, method: string, path: string) =>
+  response.request().method() === method && new URL(response.url()).pathname === path;
+
+const isRegexError = (error: Error) =>
+  error.name === 'SyntaxError' && /invalid regular expression/i.test(error.message);
+const isCartError = (error: Error) =>
+  error.name === 'TypeError' && /cannot read properties of undefined \(reading ['"]id['"]\)/i.test(error.message);
+
 const scenarios: Record<string, (page: Page) => Promise<boolean>> = {
   /** 버그 1: '+' 이메일로 로그인 → 500 */
   async login(page) {
@@ -44,12 +53,19 @@ const scenarios: Record<string, (page: Page) => Promise<boolean>> = {
     await page.getByRole('link', { name: '로그인' }).click();
     await pause(page);
     const ids = ['kim', 'lee.dev', 'park', 'choi.qa', 'jung'];
-    await typeLikeHuman(page, page.getByLabel('이메일'), `${ids[Math.floor(rand(0, ids.length))]}+shop@demo.com`);
+    const email = `${ids[Math.floor(rand(0, ids.length))]}+shop@demo.com`;
+    await typeLikeHuman(page, page.getByLabel('이메일'), email);
+    if (await page.getByLabel('이메일').inputValue() !== email) return false;
     await pause(page, 200, 600);
     await typeLikeHuman(page, page.getByLabel('비밀번호'), 'test1234', false);
     await wander(page, 1);
-    await page.getByRole('button', { name: '로그인' }).click();
-    await page.waitForTimeout(1200);
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => isApiResponse(r, 'POST', '/api/login'), { timeout: 5000 }),
+      page.getByRole('button', { name: '로그인' }).click(),
+    ]);
+    if (response.status() !== 500 || response.request().postDataJSON().email !== email) return false;
+    await page.getByTestId('login-message').filter({ hasText: '일시적인 서버 오류가 발생했습니다.' }).waitFor({ timeout: 5000 });
+    await page.waitForTimeout(1200); // Recorder의 오류 전송 및 화면 기록 여유
     return true;
   },
 
@@ -62,29 +78,43 @@ const scenarios: Record<string, (page: Page) => Promise<boolean>> = {
     const input = page.getByLabel('검색어');
     await typeLikeHuman(page, input, '셔츠');
     await page.getByRole('button', { name: '검색' }).click();
+    await page.getByTestId('search-result-count').filter({ hasText: /^검색 결과 2건$/ }).waitFor({ timeout: 5000 });
     await pause(page, 600, 1200);
     await wander(page, 2);
     await input.fill('');
     const bad = ['셔츠(', '니트(울', '[체크', '셔츠+(오버핏'][Math.floor(rand(0, 4))];
     await typeLikeHuman(page, input, bad, false);
-    await page.getByRole('button', { name: '검색' }).click();
-    await page.waitForTimeout(1200);
-    return true;
+    if (await input.inputValue() !== bad) return false;
+    const errors: Error[] = [];
+    const onError = (error: Error) => { errors.push(error); };
+    page.on('pageerror', onError);
+    try {
+      await page.getByRole('button', { name: '검색' }).click();
+      await page.waitForTimeout(1200);
+      return errors.some(isRegexError);
+    } finally {
+      page.off('pageerror', onError);
+    }
   },
 
   /** 버그 3: 상품 로딩 전에 장바구니 담기 → TypeError (타이밍 의존, 매번 나지는 않음) */
   async cart(page) {
-    let errored = false;
-    page.on('pageerror', () => (errored = true));
     await page.goto(BASE);
     await page.locator('.card').first().waitFor();
     await wander(page, 2);
     const cards = page.locator('.card');
     await cards.nth(Math.floor(rand(0, await cards.count()))).click();
     await page.waitForTimeout(rand(150, 900)); // 성급한 사용자
-    await page.getByRole('button', { name: '장바구니 담기' }).click();
-    await page.waitForTimeout(1200);
-    return errored;
+    const errors: Error[] = [];
+    const onError = (error: Error) => { errors.push(error); };
+    page.on('pageerror', onError);
+    try {
+      await page.getByTestId('add-to-cart').click();
+      await page.waitForTimeout(1200);
+      return errors.some(isCartError);
+    } finally {
+      page.off('pageerror', onError);
+    }
   },
 
   /** 버그 4: 쿠폰 적용 후 0원 → 사용자가 직접 신고 (오류 없음) */
@@ -96,14 +126,25 @@ const scenarios: Record<string, (page: Page) => Promise<boolean>> = {
     await cards.nth(Math.floor(rand(0, await cards.count()))).click();
     await page.getByTestId('original-price').filter({ hasNotText: '-' }).waitFor();
     await pause(page, 500, 1200);
+    const original = (await page.getByTestId('original-price').innerText()).trim();
+    const final = page.getByTestId('final-price');
+    const before = (await final.innerText()).trim();
+    if (!/^[1-9][0-9,]*원$/.test(original) || before !== original) return false;
     await typeLikeHuman(page, page.getByLabel('쿠폰 코드'), 'WELCOME10');
-    await page.getByRole('button', { name: '쿠폰 적용' }).click();
+    if (await page.getByLabel('쿠폰 코드').inputValue() !== 'WELCOME10') return false;
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => isApiResponse(r, 'POST', '/api/coupon'), { timeout: 5000 }),
+      page.getByRole('button', { name: '쿠폰 적용' }).click(),
+    ]);
+    if (!response.ok() || response.request().postDataJSON().code !== 'WELCOME10') return false;
+    await page.getByTestId('coupon-message').filter({ hasText: '쿠폰 WELCOME10 적용됨' }).waitFor({ timeout: 5000 });
+    if ((await final.innerText()).trim() !== '0원') return false;
     await pause(page, 1200, 2000);
     await page.getByRole('button', { name: '🐞 문제 신고' }).click();
     const texts = ['쿠폰 적용했더니 결제 금액이 0원으로 나와요', '할인 쿠폰 쓰니까 가격이 0원이 됐어요. 이대로 결제되나요?', '결제 금액이 이상해요 (0원)'];
     await page.getByPlaceholder('어떤 문제가 있었나요?').pressSequentially(texts[Math.floor(rand(0, texts.length))], { delay: 20 });
-    await page.getByRole('button', { name: '보내기' }).click();
-    await page.waitForTimeout(800);
+    await page.getByRole('button', { name: '신고 보내기', exact: true }).click();
+    await page.locator('[data-br-status]').filter({ hasText: '문제 신고를 보냈습니다.' }).waitFor({ timeout: 10000 });
     return true;
   },
 
@@ -265,29 +306,59 @@ const scenarios: Record<string, (page: Page) => Promise<boolean>> = {
 };
 
 async function main() {
-  const names = SCENARIO === 'all' ? Object.keys(scenarios) : [SCENARIO];
-  const browser = await chromium.launch({ headless: !HEADED });
-  for (const name of names) {
-    let made = 0;
-    let attempts = 0;
-    while (made < COUNT && attempts < COUNT * 6) {
-      attempts++;
-      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-      await context.addInitScript(() => ((window as any).__BR_SOURCE__ = 'simulated'));
-      const page = await context.newPage();
-      try {
-        const ok = await scenarios[name](page);
-        await page.evaluate(() => (window as any).__bugReplay?.flush());
-        if (ok) made++;
-        console.log(`[${name}] 시도 ${attempts}: ${ok ? '버그 발생 ✔' : '버그 미발생 (타이밍이 맞지 않음)'}`);
-      } catch (e) {
-        console.log(`[${name}] 시도 ${attempts} 실패: ${(e as Error).message.split('\n')[0]}`);
-      }
-      await context.close();
-    }
+  if (!Number.isSafeInteger(COUNT) || COUNT < 1 || COUNT > Math.floor(Number.MAX_SAFE_INTEGER / 6)) {
+    throw new Error('--count는 양의 정수여야 합니다.');
   }
-  await browser.close();
-  console.log('완료. 대시보드(http://localhost:5174)에서 확인하세요.');
+  if (SCENARIO !== 'all' && !Object.prototype.hasOwnProperty.call(scenarios, SCENARIO)) {
+    throw new Error(`지원하지 않는 시나리오: ${SCENARIO} (all|${Object.keys(scenarios).join('|')})`);
+  }
+  const names = SCENARIO === 'all' ? Object.keys(scenarios) : [SCENARIO];
+  const results: { scenario: string; made: number; attempts: number; missed: number; errors: number }[] = [];
+  const browser = await chromium.launch({ headless: !HEADED });
+  try {
+    for (const name of names) {
+      let made = 0;
+      let attempts = 0;
+      let missed = 0;
+      let errors = 0;
+      while (made < COUNT && attempts < COUNT * 6) {
+        attempts++;
+        const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+        try {
+          await context.addInitScript(() => ((window as any).__BR_SOURCE__ = 'simulated'));
+          const page = await context.newPage();
+          const ok = await scenarios[name](page);
+          await page.evaluate(() => (window as any).__bugReplay?.flush());
+          if (ok) made++;
+          else missed++;
+          console.log(`[${name}] 시도 ${attempts}: ${ok ? '버그 발생 ✔' : '버그 검증 조건 불충족'}`);
+        } catch (e) {
+          errors++;
+          console.log(`[${name}] 시도 ${attempts} 실패: ${(e as Error).message.split('\n')[0]}`);
+        } finally {
+          await context.close();
+        }
+      }
+      results.push({ scenario: name, made, attempts, missed, errors });
+    }
+  } finally {
+    await browser.close();
+  }
+  console.log('\n=== 시뮬레이션 결과 (버그 발생 판정 기준) ===');
+  console.table(results.map(({ scenario, made, attempts, missed, errors }) => ({
+    시나리오: scenario, 목표: COUNT, 발생확인: made, 전체시도: attempts,
+    조건불충족: missed, 실행오류: errors, 목표달성: made === COUNT ? 'PASS' : 'FAIL',
+  })));
+  if (results.some((r) => r.made !== COUNT)) {
+    console.error('일부 시나리오가 목표 발생 횟수를 충족하지 못했습니다.');
+    process.exitCode = 1;
+  } else {
+    console.log('모든 시나리오가 목표 발생 횟수를 충족했습니다.');
+  }
+  console.log('수집 및 재현 여부는 별도로 대시보드(http://localhost:5174)에서 확인하세요.');
 }
 
-main();
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});
