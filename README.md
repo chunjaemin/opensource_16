@@ -1,137 +1,114 @@
-# <img src="./apps/dashboard/public/media/bug-replay.svg" width="32" height="32" alt=""> Bug Replay
+<p align="center">
+  <img src="./apps/dashboard/public/media/bug-replay.svg" width="64" height="64" alt="">
+</p>
 
-**웹 버그 신고를 실행 가능한 Playwright 테스트로 바꿉니다.**
-
-신고 당시 화면과 사용자의 행동을 기록합니다. 개발자는 대시보드에서 같은 동작을 실행하고, 원래 오류나 화면 상태가 다시 나타났는지 비교할 수 있습니다.
-
-[빠른 시작](#빠른-시작) · [데모](#데모-따라-하기) · [기술 스택](#기술-스택과-사용한-오픈소스) · [평가 결과](#평가-결과) · [팀 회의록](./%ED%9A%8C%EC%9D%98%EB%A1%9D/)
+<h1 align="center">Bug Replay</h1>
 
 <p align="center">
-  <a href="./docs/images/incident-dashboard.png">
-    <img src="./docs/images/incident-dashboard.png" width="760" alt="Bug Replay 사건 상세 화면. 왼쪽에는 신고 당시 쇼핑몰과 이벤트 타임라인, 오른쪽에는 재현 경로가 표시됩니다.">
+  <strong>신고 당시 화면을 확인하고, 같은 버그를 브라우저에서 다시 실행합니다.</strong>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/React-087EA4?style=flat-square&logo=react&logoColor=white" alt="React">
+  <img src="https://img.shields.io/badge/rrweb-31486B?style=flat-square" alt="rrweb">
+  <img src="https://img.shields.io/badge/Playwright-2E6B45?style=flat-square" alt="Playwright">
+  <img src="https://img.shields.io/badge/Node.js-22%2B-2D6046?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22 이상">
+</p>
+
+<p align="center">
+  <a href="./docs/artifacts/bug-replay-demo.mp4?raw=true"><strong>시연 영상</strong></a> ·
+  <a href="./docs/SETUP.md"><strong>설치와 실행</strong></a> ·
+  <a href="./docs/GUIDE.md"><strong>사용 가이드</strong></a> ·
+  <a href="./docs/FINAL_REPORT.md"><strong>최종 결과 보고서</strong></a>
+</p>
+
+## 신고 한 건에서 재현 근거까지
+
+> 쿠폰을 적용했더니 결제 금액이 0원이 됐어요.
+
+이 신고를 받은 개발자는 당시 화면을 다시 묻지 않아도 됩니다. **신고 당시** 영상을 재생하면 가격이 바뀐 순간을 찾을 수 있습니다. **재현 실행**을 누르면 Playwright가 기록에서 뽑은 동작을 브라우저에서 수행하고, 개발자는 새 실행 기록과 원본을 같은 사건 상세 화면에서 비교합니다.
+
+<p align="center">
+  <a href="./docs/images/verdict-evidence.png">
+    <img src="./docs/images/verdict-evidence.png" width="820" alt="Bug Replay 사건 상세. 왼쪽에는 재생 화면과 타임라인, 오른쪽에는 결제 금액 기대값과 실제값이 일치한 재현 성공 근거가 표시됩니다.">
   </a>
   <br>
-  <em>쿠폰 적용 후 결제 금액이 0원이 된 데모 신고</em>
+  <sub>쿠폰 오류 재현 결과. 왼쪽에서 영상과 타임라인을 보고 오른쪽에서 판정 근거를 확인합니다.</sub>
 </p>
+
+| 쇼핑몰에서 신고 | 대시보드에서 원본 재생 | 새 실행 결과 비교 |
+| :--- | :--- | :--- |
+| [![상품 화면에 표시된 결제 금액 문제 신고 창](./docs/images/report-coupon.png)](./docs/images/report-coupon.png) | [![신고 당시 세션과 타임라인이 재생 중인 모습](./docs/images/original-session.png)](./docs/images/original-session.png) | [![최신 자동 재실행 영상과 재현 결과](./docs/images/reproduced-session.png)](./docs/images/reproduced-session.png) |
+| WELCOME10을 적용해 0원으로 표시된 문제를 신고합니다. | 원본 영상을 재생하고 가격이 바뀐 이벤트로 이동합니다. | 자동 재실행 영상과 기대값·실제값을 확인합니다. |
+
+[쿠폰 데모 따라 하기](./docs/GUIDE.md) · [전체 시연 영상 다운로드](./docs/artifacts/bug-replay-demo.mp4?raw=true)
 
 ## 빠른 시작
 
-**준비물** Node.js 22 이상, pnpm
+Node.js 22 이상과 pnpm이 필요합니다. 기본 설정은 로컬 파일에 사건을 저장합니다. Claude 분석과 Supabase 저장소는 선택 사항입니다.
 
 ```bash
 git clone https://github.com/chunjaemin/opensource_16.git
 cd opensource_16
-pnpm install
+pnpm install --frozen-lockfile
 pnpm exec playwright install chromium
 pnpm dev
 ```
 
-| 서비스 | 로컬 주소 |
+| 서비스 | 주소 |
 | --- | --- |
-| 사건 대시보드 | [localhost:5174](http://localhost:5174) |
 | 데모 쇼핑몰 | [localhost:5180](http://localhost:5180) |
-| API 서버 | [localhost:4000/br/incidents](http://localhost:4000/br/incidents) |
+| 개발자 대시보드 | [localhost:5174](http://localhost:5174) |
+| 사건 API | [localhost:4000/br/incidents](http://localhost:4000/br/incidents) |
 
-기본 설정은 사건과 세션을 로컬 `data/`에 저장합니다.
+[환경 변수, 빌드, 테스트 명령](./docs/SETUP.md)
 
-<details>
-<summary>선택 설정 · Claude 및 Supabase</summary>
-
-프로젝트 루트에 [`.env.example`](./.env.example)을 복사해 `.env`로 저장한 뒤 필요한 값을 채우세요.
-
-| 환경 변수 | 용도 |
-| --- | --- |
-| `ANTHROPIC_API_KEY` | Claude 분석을 활성화합니다. 비어 있으면 기본 요약과 수집·재현 기능을 사용할 수 있습니다. |
-| `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | 두 값을 설정하면 Supabase에 저장합니다. 테이블 정의는 [Supabase 스키마](./supabase/schema.sql)에 있습니다. |
-
-</details>
-
-## 데모 따라 하기
-
-1. **신고하기** 데모 쇼핑몰에서 상품을 열고 `WELCOME10` 쿠폰을 적용합니다. 결제 금액이 `0원`으로 표시되면 **결제 금액에 문제 신고**를 눌러 제보를 보냅니다.
-
-2. **문제 시점 확인하기** 대시보드에서 새 신고를 열고 **신고 당시** 영상과 이벤트 타임라인을 확인합니다. 다른 문제 시점 후보가 표시되면 재현 기준을 바꿀 수 있습니다.
-
-3. **비교하기** **재현 실행**을 누른 뒤 **최근 자동 재실행** 영상과 판정 근거를 확인합니다. 반복 실행할 테스트는 상세 화면에서 회귀 테스트 파일로 저장할 수 있습니다.
-
-데모 서버가 실행 중이면 `pnpm simulate --scenario coupon --count 1`로 쿠폰 신고를 한 건 생성할 수도 있습니다.
-
-## 시스템 구조
+## 기록을 테스트로 바꾸는 방식
 
 ```mermaid
 flowchart LR
-    Demo["데모 웹앱"] --> Capture["rrweb 수집기"]
-    Capture --> API["Express 사건 API"]
-    API --> Core["재현 계획 생성"]
-    Core --> Run["Playwright 실행 · 판정"]
+    Demo["데모 쇼핑몰"] --> Capture["rrweb 세션 기록"]
+    Capture --> API["사건 수집"]
+    API --> Plan["이벤트 정제 · 실행 계획"]
+    Plan --> Run["Playwright 실행 · 판정"]
     Run --> Dashboard["개발자 대시보드"]
     API -->|원본 세션| Dashboard
-    API -->|선택 설정| AI["Claude 코드 분석"]
-    AI --> Dashboard
 ```
 
-### 기술 스택과 사용한 오픈소스
+- **실행 계획 생성** · 문제 시점 앞의 클릭, 입력, 페이지 이동을 추리고 당시의 요소 정보를 Playwright 선택자로 바꿉니다. [전처리 코드](./packages/core/src/preprocess.ts)
+- **재현 판정** · 원래 오류 신호나 신고 당시 화면 값을 새 기록과 비교해 재현 성공, 미재현, 환경 부족을 표시합니다. [판정 코드](./packages/core/src/verdict.ts)
+- **판정 근거 확인** · 타임라인과 영상에서 해당 장면을 열고 실행 내역을 봅니다. 확인한 절차는 Playwright 테스트 파일로 저장할 수 있습니다. [사건 상세와 개선 과정](./docs/REPORT.md)
 
-| 구현 영역 | 사용 기술 | Bug Replay에서 맡은 역할 |
+### 기술 스택
+
+| 영역 | 사용 기술 | 역할 |
 | --- | --- | --- |
-| 세션 수집·리플레이 | <img src="https://www.rrweb.io/favicon.png" width="16" height="16" alt="">&nbsp;[rrweb · rrweb-player](https://github.com/rrweb-io/rrweb) | DOM 스냅샷과 사용자 이벤트를 기록하고 신고 당시 화면을 재생 |
-| 자동 재현·테스트 | <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/playwright/playwright-original.svg" width="16" height="16" alt="">&nbsp;[Playwright](https://playwright.dev/docs/intro)<br><img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/typescript/typescript-original.svg" width="16" height="16" alt="">&nbsp;[TypeScript](https://www.typescriptlang.org/) | Chromium에서 클릭·입력·이동 단계를 실행하고, 실행 결과를 확인하거나 회귀 테스트 파일로 저장 |
-| 데모·대시보드 | <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/react/react-original.svg" width="16" height="16" alt="">&nbsp;[React](https://github.com/facebook/react)<br><img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/vitejs/vitejs-original.svg" width="16" height="16" alt="">&nbsp;[Vite](https://github.com/vitejs/vite) | 데모 쇼핑몰과 사건 목록, 영상·타임라인, 재현 이력 및 판정 화면 구현 |
-| API·저장 | <img src="https://cdn.simpleicons.org/express/64748B" width="16" height="16" alt="">&nbsp;[Express](https://github.com/expressjs/express)<br><img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/supabase/supabase-original.svg" width="16" height="16" alt="">&nbsp;[Supabase JS](https://github.com/supabase/supabase-js) | 사건 수집, 원본 세션과 재현 결과 조회. 기본은 로컬 파일 저장소이며 Supabase는 선택 연결 |
-| AI 리포트 | <img src="https://cdn.simpleicons.org/anthropic/BD6B50" width="16" height="16" alt="">&nbsp;[Anthropic SDK](https://github.com/anthropics/anthropic-sdk-typescript)<br><img src="https://cdn.simpleicons.org/zod/408AFF" width="16" height="16" alt="">&nbsp;[Zod](https://github.com/colinhacks/zod) | Claude API 응답을 문제 시점 후보, 증상, 코드 원인 후보, 수정 제안으로 구조화 |
+| 세션 기록 | <img src="https://www.rrweb.io/favicon.png" width="16" height="16" alt=""> [rrweb](https://github.com/rrweb-io/rrweb) | 화면 녹화, 사용자 이벤트 수집, 세션 재생 |
+| 자동 재현 | <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/playwright/playwright-original.svg" width="16" height="16" alt=""> [Playwright](https://playwright.dev/docs/intro) | Chromium에서 사용자 동작 실행 및 결과 관찰 |
+| 웹 화면 | <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/react/react-original.svg" width="16" height="16" alt=""> [React](https://github.com/facebook/react) · [Vite](https://github.com/vitejs/vite) | 데모 쇼핑몰과 개발자 대시보드 |
+| API·저장 | [Express](https://github.com/expressjs/express) · 로컬 파일 · [Supabase](https://github.com/supabase/supabase-js) | 세션, 사건, 재현 결과 저장과 조회 |
+| 리포트 | [Anthropic SDK](https://github.com/anthropics/anthropic-sdk-typescript) · [Zod](https://github.com/colinhacks/zod) | 문제 시점 후보, 코드 원인 후보, 수정 제안을 구조화. 키가 없으면 기본 요약 제공 |
 
-## 핵심 구현과 개선
+## 검증 결과
 
-### 세션 기록을 실행 계획으로 변환
+| 지표 | 2026년 12월 6일 결과 |
+| --- | ---: |
+| 평가 범위 | 버그 8종 · 사건 40건 · 실행 120회 |
+| 실행 단계 생성 | 40/40건 |
+| 한 모드 이상에서 재현 성공 | 37/40건 |
+| 전체 실행 중 재현 성공 | 93/120회 (78%) |
 
-오류나 신고 시점을 기준으로 이벤트를 모으고 연속 입력을 합쳐 클릭·입력·이동 단계로 정리합니다. 요소의 `data-testid`, 접근성 역할과 이름, 레이블을 Playwright 선택자로 변환합니다. [이벤트 전처리](./packages/core/src/preprocess.ts) · [선택자 변환](./packages/core/src/selector.ts)
+환경 부족은 21회, 미재현은 6회였습니다. 환경 부족을 제외하면 99회 중 93회(94%)가 재현됐습니다. 이 수치는 자체 데모의 결과이며 수동 재현 시간은 이번 평가에 기록되지 않았습니다. [평가 원본](./eval-results.md) · [평가 방법과 한계](./docs/FINAL_REPORT.md)
 
-### 타이밍을 반영하고 재현 근거 기록
+## 프로젝트 문서
 
-즉시 실행, 행동 간격 반영, API 요청 지연 반영을 지원합니다. JavaScript 예외, HTTP 오류, 문제 시점의 화면 값을 근거로 **재현 성공·미재현·환경 부족**을 판정합니다. [재현 실행기](./packages/core/src/runner.ts) · [판정 로직](./packages/core/src/verdict.ts)
-
-### 한 화면에서 원본 영상과 재실행 비교
-
-목록에는 검색과 빠른 상태 필터를, 상세에는 **신고 당시**와 **최근 자동 재실행** 영상 전환을 추가했습니다. 느린 재생, 판정 근거 바로가기, 실행 완료 표시, 독립 스크롤 타임라인을 같은 화면에서 쓸 수 있습니다. [PR #1](https://github.com/chunjaemin/opensource_16/pull/1) · [PR #2](https://github.com/chunjaemin/opensource_16/pull/2)
-
-### 데모 시나리오와 검증 범위 확대
-
-장바구니 수량 불일치, 검색 응답 경합, 모달의 클릭 차단, 중복 주문을 시뮬레이터에 추가했습니다. 쿠폰 시나리오는 API 응답, 결제 금액 `0원` 표시, 신고 접수를 모두 확인합니다. [시나리오와 검증 코드](./scripts/simulate.ts)
-
-## 저장소 구성
-
-| 경로 | 역할 |
+| 문서 | 내용 |
 | --- | --- |
-| [`apps/demo-app`](./apps/demo-app/) | 버그 시나리오가 포함된 React 데모 쇼핑몰 |
-| [`apps/dashboard`](./apps/dashboard/) | 사건 검색, 세션 리플레이, 재현·리포트 확인 |
-| [`apps/server`](./apps/server/) | Express 수집·저장 API, 재현 실행, AI 분석 |
-| [`packages/recorder`](./packages/recorder/) | rrweb 세션 기록과 오류·신고 수집 |
-| [`packages/core`](./packages/core/) | 이벤트 정제, 선택자 변환, Playwright 실행 및 판정 |
+| [설치와 실행](./docs/SETUP.md) | 개발 환경, 서비스 주소, 선택 설정, 빌드와 문제 해결 |
+| [사용 가이드](./docs/GUIDE.md) | 쿠폰 신고, 원본 영상 재생, 자동 재현, 판정 근거, 테스트 저장 |
+| [개발 보고서](./docs/REPORT.md) | 수집부터 판정까지의 구조, 코드 위치, 대시보드 통합 과정 |
+| [최종 결과 보고서](./docs/FINAL_REPORT.md) | 구현 범위, 2차 평가, 한계, 팀 역할 |
+| [팀 회의록](./%ED%9A%8C%EC%9D%98%EB%A1%9D/) | 문제 정의부터 발표 준비까지 8개 회차 |
 
-## 개발 및 평가
-
-### 개발 명령
-
-| 명령 | 동작 |
-| --- | --- |
-| `pnpm typecheck` | 워크스페이스 TypeScript 검사 |
-| `pnpm evaluate --modes fast,timed,latency` | 기록된 사건을 세 모드로 평가하고 `eval-results.md` 갱신 |
-| `pnpm test:generated` | `generated-tests/`에 저장한 회귀 테스트 실행 |
-
-### 평가 결과
-
-| 지표 | 2026년 12월 6일 데모 평가 |
-| --- | --- |
-| 표본 | 데모 버그 8종 × 5건 = 사건 40건, 사건마다 `fast`, `timed`, `latency` 3개 모드 (총 120회) |
-| 실행 단계 생성 | 40건 중 40건 |
-| 자동 재현 | 40건 중 37건이 하나 이상의 모드에서 재현. 120회 중 재현 성공 93회 · 미재현 6회 · 환경 부족 21회 |
-| 재현 성공률 | 환경 부족을 제외한 99회 기준 94%, 전체 120회 기준 78% |
-| 자동 재현 시간 | 모드별 평균 2.1~8.3초. 수동 재현 시간은 미측정 |
-
-환경 부족은 장바구니 수량, 중복 주문처럼 앞 단계 상태가 필요한 흐름에서 요소를 찾지 못해 실행이 멈춘 경우입니다. [평가 원본](./eval-results.md) · [1차 평가 (2026년 11월 23일, 4건)](./docs/eval-results-2026-11-23.md)
-
-## 프로젝트 기록
-
-2026 오픈소스 팀 프로젝트 · **16팀 김건우, 천재민, 최준영**
-
-기획부터 데모 검증, 대시보드 통합, 발표 구성까지의 진행 내용은 [회의록](./%ED%9A%8C%EC%9D%98%EB%A1%9D/)에서 볼 수 있습니다.
+**오픈소스기초설계 16팀** · 김건우, 천재민, 최준영
